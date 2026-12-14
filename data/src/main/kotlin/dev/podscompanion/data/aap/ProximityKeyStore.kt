@@ -114,7 +114,7 @@ class ProximityKeyStore @Inject constructor(
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val GCM_TAG_BITS = 128
-        const val ENCRYPTED_PREFIX = "v1$SEPARATOR"
         const val SEPARATOR = "|"
+        const val ENCRYPTED_PREFIX = "v1$SEPARATOR"
     }
 }
