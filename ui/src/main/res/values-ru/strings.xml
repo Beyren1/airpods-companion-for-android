@@ -18,7 +18,7 @@
     <string name="bg_title">Фоновый режим</string>
     <string name="bg_description">Работает, даже когда приложение закрыто. Android попросит разрешить уведомления и подключение к устройствам поблизости: второе нужно, чтобы сразу замечать подключение наушников.</string>
     <string name="autopause_title">Автопауза</string>
-    <string name="autopause_description">Пауза, когда вынимаете наушник или снимаете Max, и продолжение, когда возвращаете. Работает в фоновом режиме.</string>
+    <string name="autopause_description">Пауза при снятии наушников. Музыка продолжится, если надеть их в течение 3 минут и звук вернётся в ту же пару. Нужен фоновый режим.</string>
     <string name="case_popup_title">Окно при открытии кейса</string>
     <string name="case_popup_description">Когда впервые открываете кейс наушников рядом с телефоном, снизу появляется карточка с зарядом. Выключите и включите, чтобы показать снова. Нужно разрешение «Поверх других приложений».</string>
     <string name="case_popup_done">Готово</string>
@@ -203,7 +203,7 @@
     <string name="music_card_description">Обложка, название и кнопки управления на главном экране и в окне при открытии кейса.</string>
     <string name="music_needs_background">Функции ниже работают в фоновом режиме: включите его в настройках приложения.</string>
     <string name="music_autolaunch_title">Автозапуск плеера</string>
-    <string name="music_autolaunch_description">Наушники подключились — музыка включается в выбранном плеере. Если плеер не запускается в фоне, приложение откроет его (нужно разрешение «Поверх других приложений») или покажет уведомление.</string>
+    <string name="music_autolaunch_description">Запускает выбранный плеер при подключении, только если наушники надеты и выбраны для вывода звука.</string>
     <string name="music_player_title">Плеер</string>
     <string name="music_player_none">Не выбран</string>
     <string name="music_resume_title">Умное продолжение</string>

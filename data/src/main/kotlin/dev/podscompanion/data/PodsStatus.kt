@@ -44,6 +44,8 @@ data class PodsStatus(
     val advertised: Boolean = true,
     /** Флагам «в ухе» можно верить; false — их никто не прислал, и по ним нельзя ставить автопаузу. */
     val earKnown: Boolean = true,
+    /** Адрес текущего A2DP-подключения. При неоднозначном совпадении автоматику не запускаем. */
+    val audioAddress: String? = null,
 ) {
     /** Заряд точный (из AAP или расшифрованной рекламы), а не десятками. */
     val exactBattery: Boolean get() = exactFromAdvert ||
@@ -52,7 +54,7 @@ data class PodsStatus(
 
 /** Наушники полностью надеты: оба в ушах, у Max — на голове. */
 val PodsStatus.isWorn: Boolean
-    get() = if (model != null && Capability.STEREO_BUDS !in model.capabilities) {
+    get() = if (model?.let { Capability.STEREO_BUDS !in it.capabilities } ?: (aap?.single != null)) {
         primary.inEar
     } else {
         left.inEar && right.inEar
@@ -60,8 +62,12 @@ val PodsStatus.isWorn: Boolean
 
 /** Наушники сняты совсем: Max не на голове, ни одного наушника в ухе. Один наушник в ухе — это ещё «надеты». */
 val PodsStatus.isOffHead: Boolean
-    get() = if (model != null && Capability.STEREO_BUDS !in model.capabilities) {
+    get() = if (model?.let { Capability.STEREO_BUDS !in it.capabilities } ?: (aap?.single != null)) {
         !primary.inEar
     } else {
         !left.inEar && !right.inEar
     }
+
+/** Для Play нужны известное положение и именно та пара, для которой возник запрос. */
+fun PodsStatus.readyForPlayback(address: String): Boolean =
+    connected && audioAddress == address && earKnown && isWorn

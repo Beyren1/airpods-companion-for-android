@@ -28,6 +28,7 @@ import dev.podscompanion.bluetooth.scan.ScanIntensity
 import dev.podscompanion.data.PodsRepository
 import dev.podscompanion.data.PodsStatus
 import dev.podscompanion.data.isWorn
+import dev.podscompanion.data.readyForPlayback
 import dev.podscompanion.bluetooth.scan.ConnectedAudioDevices
 import dev.podscompanion.bluetooth.route.AudioRoute
 import dev.podscompanion.data.aap.AapLog
@@ -113,11 +114,27 @@ class PodsService : LifecycleService() {
 
     /**
      * Какой плеер ставили на паузу при снятии; null — пауза была не нашей или играло приложение
-     * без плеера (TikTok, YouTube в ленте). [pausedKnownPlayer] false — доступа к плеерам нет,
+     * без плеера (TikTok, YouTube в ленте). [Pause.known] false — доступа к плеерам нет,
      * тогда продолжаем по-старому, кнопкой «play».
      */
-    private var resumePackage: String? = null
-    private var pausedKnownPlayer = false
+    private data class Pause(val at: Long, val pkg: String?, val known: Boolean)
+    private var pause: Pause? = null
+    private var trackedAddress: String? = null
+    private var resumeJob: Job? = null
+
+    private fun resetPlayback() {
+        resumeJob?.cancel()
+        pause = null
+        trackedAddress = null
+        policy.reset()
+    }
+
+    private fun canPlay(address: String): Boolean {
+        val status = latestStatus.value ?: return false
+        return settings.backgroundEnabled && status.readyForPlayback(address) &&
+            audioManager.mode == AudioManager.MODE_NORMAL && !audioManager.isMusicActive &&
+            !mediaRepository.anyPlaying() && audioRoute.isMediaOutput(address)
+    }
 
     /** Подключили/отключили Bluetooth-наушники: меняем частоту скана. */
     private val audioDeviceCallback = object : AudioDeviceCallback() {
@@ -160,13 +177,13 @@ class PodsService : LifecycleService() {
             settingsRepository.settings.collect { new ->
                 settings = new
                 if (!new.backgroundEnabled) stopSelf()
-                if (!new.autoPause) policy.reset()
+                if (!new.autoPause || !new.backgroundEnabled) resetPlayback()
             }
         }
         lifecycleScope.launch { idleWatchdog() }
         headGestures.run(lifecycleScope)
         lifecycleScope.launch { publishSnapshots() }
-        music = MusicAutomation(this, mediaRepository, aapRepository, connectedAudio, autoPauseLog) { settings }
+        music = MusicAutomation(this, mediaRepository, aapRepository, connectedAudio, autoPauseLog, ::canPlay) { settings }
         music.run(lifecycleScope, settingsRepository.settings)
         usage = UsageTracking(audioManager, connectedAudio, aapRepository, usageStore) { latestNearby }
         usage.run(lifecycleScope)
@@ -274,7 +291,13 @@ class PodsService : LifecycleService() {
         if (!settings.autoPause) return
 
         // Без рекламы и без уха из AAP флаги «в ухе» пустые: по ним музыку не трогаем.
-        val worn = status?.takeIf { it.earKnown }?.isWorn
+        val address = status?.takeIf { it.connected && it.earKnown }?.audioAddress
+        if (address != trackedAddress) {
+            resetPlayback()
+            trackedAddress = address
+        }
+        val worn = status?.takeIf { address != null }?.isWorn
+        if (worn != true) resumeJob?.cancel()
         val name = status?.model?.displayName
         if (worn != lastWorn || name != lastLoggedName) {
             lastWorn = worn
@@ -287,45 +310,42 @@ class PodsService : LifecycleService() {
             // Модель в журнале показывает, если решение принималось по чужим наушникам рядом.
             autoPauseLog.add(if (name != null) "$state · $name" else state)
         }
-        // Музыку трогаем, только если звук идёт в Bluetooth: иначе это чужие наушники рядом
-        // или пользователь слушает через динамик.
-        val playing = audioManager.isMusicActive && bluetoothAudioConnected(includeHeld = false)
-        when (policy.onUpdate(worn, playing, SystemClock.elapsedRealtime())) {
+        if (address == null) return
+        val now = SystemClock.elapsedRealtime()
+        val playing = audioManager.isMusicActive
+        when (policy.onUpdate(worn, playing, now)) {
             MediaAction.PAUSE -> {
-                music.onAutoPause(SystemClock.elapsedRealtime())
-                // Кнопка «пауза» уходит последнему плееру, а не тому, что сейчас звучит: если играет
-                // TikTok, она достанется Spotify. Поэтому запоминаем, какой плеер действительно играл.
-                pausedKnownPlayer = mediaRepository.access.value
-                resumePackage = if (pausedKnownPlayer) mediaRepository.playingPackage() else null
-                autoPauseLog.add("→ пауза" + (resumePackage?.let { " · ${mediaRepository.appLabel(it)}" } ?: ""))
+                pause = null
+                if (audioManager.mode != AudioManager.MODE_NORMAL || !audioRoute.isMediaOutput(address)) return
+                music.onAutoPause(now)
+                val known = mediaRepository.access.value
+                val pkg = if (known) mediaRepository.playingPackage() else null
+                pause = Pause(now, pkg, known)
+                autoPauseLog.add("→ пауза" + (pkg?.let { " · ${mediaRepository.appLabel(it)}" } ?: ""))
                 sendMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE)
             }
             MediaAction.RESUME -> {
-                val pkg = resumePackage
-                resumePackage = null
-                if (audioManager.isMusicActive || mediaRepository.anyPlaying()) {
-                    // Пока наушники лежали, человек включил другое (TikTok, видео): не перебиваем его.
-                    autoPauseLog.add("→ уже что-то играет, не продолжаю")
-                    return
-                }
-                if (pausedKnownPlayer && pkg == null) {
-                    // Играло приложение без плеера: «play» включил бы Spotify или другой плеер.
-                    autoPauseLog.add("→ играл не плеер, не продолжаю")
-                    return
-                }
-                autoPauseLog.add("→ продолжение" + (pkg?.let { " · ${mediaRepository.appLabel(it)}" } ?: ""))
-                music.beforeAutoResume(SystemClock.elapsedRealtime())
-                val play = {
-                    if (pkg == null || !mediaRepository.play(pkg)) sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY)
-                }
-                if (offHeadAudio.holding) {
-                    // Звук сейчас в динамике: сначала вернуть его в наушники, потом «play».
-                    lifecycleScope.launch {
-                        offHeadAudio.restoreNow()
-                        play()
+                val previous = pause ?: return
+                pause = null
+                if (previous.known && previous.pkg == null) return
+                resumeJob = lifecycleScope.launch {
+                    // Отсекаем краткий всплеск датчика. Снятие или смена пары отменяет задачу.
+                    delay(500)
+                    if (offHeadAudio.holding) offHeadAudio.restoreNow(address)
+                    if (!settings.autoPause || !policy.withinWindow(previous.at, SystemClock.elapsedRealtime()) ||
+                        !canPlay(address)) {
+                        autoPauseLog.add("→ продолжение отменено: проверьте наушники и вывод звука")
+                        return@launch
                     }
-                } else {
-                    play()
+                    val pkg = previous.pkg
+                    if (pkg != null) {
+                        // При закрытии плеера общая кнопка Play запустила бы другое приложение.
+                        val rewind = music.rewindForResume(SystemClock.elapsedRealtime())
+                        if (!mediaRepository.resumePaused(pkg, rewind)) return@launch
+                    } else {
+                        sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY)
+                    }
+                    autoPauseLog.add("→ продолжение" + (pkg?.let { " · ${mediaRepository.appLabel(it)}" } ?: ""))
                 }
             }
             null -> Unit
@@ -360,11 +380,11 @@ class PodsService : LifecycleService() {
     }
 
     /**
-     * Звук идёт в Bluetooth. [includeHeld] — считать и наушники, из которых звук увели в телефон,
+     * Звук идёт в Bluetooth. Учитываем и наушники, из которых звук увели в телефон,
      * пока они сняты: скан тогда не должен замедляться и засыпать, иначе не заметим, что их надели.
      */
-    private fun bluetoothAudioConnected(includeHeld: Boolean = true): Boolean =
-        (includeHeld && ::offHeadAudio.isInitialized && offHeadAudio.holding) ||
+    private fun bluetoothAudioConnected(): Boolean =
+        (::offHeadAudio.isInitialized && offHeadAudio.holding) ||
             audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
                 it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
             }

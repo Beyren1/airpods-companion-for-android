@@ -10,6 +10,7 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaRouter2
@@ -62,6 +63,24 @@ class AudioRoute @Inject constructor(
                 (name != null && out.productName?.toString() == name)
         }
     }
+
+    /** Проверяем маршрут музыки перед автоматическим Play. Любой второй выход небезопасен. */
+    fun isMediaOutput(address: String): Boolean = runCatching {
+        val output = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            audioManager.getAudioDevicesForAttributes(mediaAttributes).singleOrNull()
+        } else {
+            // До Android 13 доступен только список выходов. Не угадываем между несколькими A2DP.
+            audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                .filter { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }.singleOrNull()
+        }
+        output != null && output.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP &&
+            output.address.equals(address, ignoreCase = true)
+    }.getOrDefault(false)
+
+    private val mediaAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+        .build()
 
     /** Попросить систему сделать [device] активным для музыки и звонков. true — система согласилась. */
     @SuppressLint("MissingPermission")

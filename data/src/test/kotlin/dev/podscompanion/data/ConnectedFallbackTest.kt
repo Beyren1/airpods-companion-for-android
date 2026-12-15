@@ -52,4 +52,23 @@ class ConnectedFallbackTest {
         val status = ConnectedFallback.status("AirPods Pro", systemBattery = null, aap = aap, nowMs = 0)
         assertThat(status.earKnown).isFalse()
     }
+
+    @Test
+    fun `автозапуск только для надетых и подключённых Max с тем же адресом`() {
+        val aap = AapDeviceState(primaryEar = EarState.IN_EAR)
+        val max = ConnectedFallback.status("AirPods Max", null, aap, 0).copy(audioAddress = "A")
+        assertThat(max.readyForPlayback("A")).isTrue()
+        assertThat(max.readyForPlayback("B")).isFalse()
+        assertThat(max.copy(connected = false).readyForPlayback("A")).isFalse()
+        assertThat(max.copy(earKnown = false).readyForPlayback("A")).isFalse()
+        assertThat(max.copy(audioAddress = null).readyForPlayback("A")).isFalse()
+        assertThat(max.copy(primary = max.primary.copy(inEar = false)).readyForPlayback("A")).isFalse()
+    }
+
+    @Test
+    fun `при одном вынутом наушнике автозапуск запрещён`() {
+        val aap = AapDeviceState(primaryEar = EarState.IN_EAR, secondaryEar = EarState.OUT_OF_EAR)
+        val pro = ConnectedFallback.status("AirPods Pro", null, aap, 0).copy(audioAddress = "A")
+        assertThat(pro.readyForPlayback("A")).isFalse()
+    }
 }

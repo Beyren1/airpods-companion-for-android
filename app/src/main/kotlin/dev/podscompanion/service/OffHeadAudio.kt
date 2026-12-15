@@ -7,7 +7,6 @@ import android.os.SystemClock
 import dev.podscompanion.bluetooth.route.AudioRoute
 import dev.podscompanion.bluetooth.scan.ConnectedAudioDevice
 import dev.podscompanion.bluetooth.scan.ConnectedAudioDevices
-import dev.podscompanion.data.ConnectedNameMatcher
 import dev.podscompanion.data.PodsStatus
 import dev.podscompanion.data.aap.AapLog
 import dev.podscompanion.data.isOffHead
@@ -32,8 +31,7 @@ import kotlinx.coroutines.withContext
  * «Музыка и видео в телефон, если наушники сняты».
  *
  * Сняли наушники — просим Android перестать выводить звук в них ([AudioRoute.releaseMedia]):
- * подключение остаётся, а звук идёт в динамик телефона. Если система не пускает — отключаем
- * от наушников только музыку (A2DP); звонки и прямое подключение (по нему видно уши) остаются.
+ * подключение остаётся, а звук идёт в динамик телефона. Если система не пускает, не отключаем пару.
  * Надели — возвращаем звук тем же путём. Когда решать, говорит [OffHeadMediaPolicy].
  * Каждый шаг пишется в журнал соединения с пометкой «снятые:».
  */
@@ -84,9 +82,11 @@ internal class OffHeadAudio(
      * Наушники надели и сейчас пойдёт автопродолжение: сначала вернуть звук в наушники,
      * иначе первые секунды сыграют из динамика.
      */
-    suspend fun restoreNow() = withContext(NonCancellable) {
+    suspend fun restoreNow(address: String) {
         lock.withLock {
-            if (policy.takeRestore()) restore()
+            if (movedDevice?.address == address && policy.takeRestore()) {
+                withContext(NonCancellable) { restore() }
+            }
         }
     }
 
@@ -106,7 +106,7 @@ internal class OffHeadAudio(
                 val pods = findPods(status, devices)
                 // Наушники отключились от звука (убрали в кейс): возвращать нечего,
                 // при следующем подключении Android сам пустит звук в них.
-                if (pods == null) {
+                if (pods == null || (movedDevice != null && movedDevice != pods)) {
                     if (moved != Moved.NONE) log("наушники отключились")
                     clearMoved()
                     policy.reset()
@@ -114,15 +114,15 @@ internal class OffHeadAudio(
                     return@withLock
                 }
                 val now = SystemClock.elapsedRealtime()
-                val ours = status?.takeIf { it.earKnown && it.connected }
+                val ours = status?.takeIf { it.earKnown && it.connected && it.audioAddress == pods.address }
                 val offHead = ours?.isOffHead
                 if (offHead != null && offHead != lastOffHead) log(if (offHead) "наушники сняты" else "наушники надеты")
                 if (offHead != null) lastOffHead = offHead
 
-                val active = pods != null && route.isActive(pods)
+                val active = route.isActive(pods)
                 val busy = audioManager.mode != AudioManager.MODE_NORMAL
                 when (policy.onUpdate(offHead, active, busy, now)) {
-                    MediaRoute.PHONE -> if (pods != null) moveToPhone(pods) else policy.onMoveFailed()
+                    MediaRoute.PHONE -> moveToPhone(pods)
                     MediaRoute.HEADPHONES -> restore()
                     null -> Unit
                 }
@@ -170,17 +170,10 @@ internal class OffHeadAudio(
         log(if (back) "звук в наушниках" else "вернуть не вышло — выберите наушники в окне вывода звука")
     }
 
-    /** Свои наушники среди подключённых к звуку: по адресу из ключа, иначе первые наушники Apple. */
     private fun findPods(status: PodsStatus?, devices: List<ConnectedAudioDevice>): BluetoothDevice? {
-        val owner = status?.owner
-        if (owner != null) {
-            devices.firstOrNull { it.device.address.equals(owner, ignoreCase = true) }?.let { return it.device }
-        }
-        return devices.firstOrNull(::isApple)?.device
+        val address = status?.audioAddress ?: movedDevice?.address ?: return null
+        return devices.firstOrNull { it.device.address == address }?.device
     }
-
-    private fun isApple(device: ConnectedAudioDevice): Boolean =
-        device.supportsAap || ConnectedNameMatcher.knownModels(listOf(device.name)).isNotEmpty()
 
     private fun otherBluetoothActive(pods: BluetoothDevice): Boolean =
         audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP } &&

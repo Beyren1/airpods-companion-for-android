@@ -12,7 +12,6 @@ import android.media.session.PlaybackState
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.service.media.MediaBrowserService
 import androidx.core.app.NotificationManagerCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -113,17 +112,15 @@ class MediaRepository @Inject constructor(
     /** Пакет плеера, который сейчас играет; null — ничего не играет. */
     fun playingPackage(): String? = controllers().firstOrNull { it.isPlaying() }?.packageName
 
-    /**
-     * Отмотать текущий трек на [ms] назад. Вызываем на паузе, перед продолжением.
-     * false — плеера нет или он не умеет перематывать.
-     */
-    fun rewind(ms: Long): Boolean {
-        val controller = current() ?: return false
+    /** Возобновляем только приостановленный плеер. Перематываем ту же сессию. */
+    fun resumePaused(packageName: String, rewindMs: Long): Boolean {
+        val controller = controllers().singleOrNull { it.packageName == packageName } ?: return false
         val state = controller.playbackState ?: return false
-        if ((state.actions and PlaybackState.ACTION_SEEK_TO) == 0L) return false
-        val position = state.currentPosition()
-        if (position <= 0) return false
-        controller.transportControls.seekTo((position - ms).coerceAtLeast(0))
+        if (state.state != PlaybackState.STATE_PAUSED) return false
+        if (rewindMs > 0 && state.position > 0 && (state.actions and PlaybackState.ACTION_SEEK_TO) != 0L) {
+            controller.transportControls.seekTo((state.position - rewindMs).coerceAtLeast(0))
+        }
+        controller.transportControls.play()
         return true
     }
 
@@ -142,37 +139,45 @@ class MediaRepository @Inject constructor(
      * так же, как это делает Android в «продолжить прослушивание» в шторке, и жмём «play».
      * Работает не во всех плеерах: некоторые пускают к себе только известные приложения.
      */
-    suspend fun playViaBrowser(packageName: String): Boolean = withContext(Dispatchers.Main) {
+    suspend fun playViaBrowser(packageName: String, canPlay: () -> Boolean): Boolean = withContext(Dispatchers.Main) {
         val service = runCatching {
             context.packageManager
                 .queryIntentServices(Intent(MediaBrowserService.SERVICE_INTERFACE).setPackage(packageName), 0)
                 .firstOrNull()?.serviceInfo
         }.getOrNull() ?: return@withContext false
         var browser: MediaBrowser? = null
-        val played = withTimeoutOrNull(BROWSER_TIMEOUT_MS) {
-            suspendCancellableCoroutine<Boolean> { cont ->
-                val callback = object : MediaBrowser.ConnectionCallback() {
-                    override fun onConnected() {
-                        val ok = runCatching {
-                            MediaController(context, browser!!.sessionToken).transportControls.play()
-                        }.onFailure { Timber.w(it, "browser play") }.isSuccess
-                        if (cont.isActive) cont.resume(ok)
-                    }
+        try {
+            val played = withTimeoutOrNull(BROWSER_TIMEOUT_MS) {
+                suspendCancellableCoroutine<Boolean> { cont ->
+                    val callback = object : MediaBrowser.ConnectionCallback() {
+                        override fun onConnected() {
+                            if (!cont.isActive) return
+                            if (!canPlay()) {
+                                cont.resume(false)
+                                return
+                            }
+                            val ok = runCatching {
+                                MediaController(context, browser!!.sessionToken).transportControls.play()
+                            }.onFailure { Timber.w(it, "browser play") }.isSuccess
+                            if (cont.isActive) cont.resume(ok)
+                        }
 
-                    override fun onConnectionFailed() {
-                        if (cont.isActive) cont.resume(false)
+                        override fun onConnectionFailed() {
+                            if (cont.isActive) cont.resume(false)
+                        }
                     }
+                    // EXTRA_RECENT: просим «последнее прослушанное», как системная карточка продолжения.
+                    val hints = Bundle().apply { putBoolean(MediaBrowserService.BrowserRoot.EXTRA_RECENT, true) }
+                    browser = MediaBrowser(context, ComponentName(service.packageName, service.name), callback, hints)
+                    runCatching { browser?.connect() }.onFailure { if (cont.isActive) cont.resume(false) }
                 }
-                // EXTRA_RECENT: просим «последнее прослушанное», как системная карточка продолжения.
-                val hints = Bundle().apply { putBoolean(MediaBrowserService.BrowserRoot.EXTRA_RECENT, true) }
-                browser = MediaBrowser(context, ComponentName(service.packageName, service.name), callback, hints)
-                runCatching { browser?.connect() }.onFailure { if (cont.isActive) cont.resume(false) }
-            }
-        } ?: false
-        // Даём плееру запустить свой сервис воспроизведения, потом отключаемся.
-        if (played) delay(BROWSER_HOLD_MS)
-        runCatching { browser?.disconnect() }
-        played
+            } ?: false
+            // Даём плееру запустить свой сервис воспроизведения, потом отключаемся.
+            if (played) delay(BROWSER_HOLD_MS)
+            played
+        } finally {
+            runCatching { browser?.disconnect() }
+        }
     }
 
     /** Музыкальные приложения на телефоне: объявившие MediaBrowserService и те, у кого есть открытый плеер. */
@@ -304,13 +309,6 @@ class MediaRepository @Inject constructor(
 
         fun MediaController.isPlaying(): Boolean = playbackState?.state.let {
             it == PlaybackState.STATE_PLAYING || it == PlaybackState.STATE_BUFFERING
-        }
-
-        /** Позиция сейчас: у играющего трека система хранит позицию на момент последнего обновления. */
-        fun PlaybackState.currentPosition(): Long {
-            if (state != PlaybackState.STATE_PLAYING) return position
-            val elapsed = SystemClock.elapsedRealtime() - lastPositionUpdateTime
-            return position + (elapsed * playbackSpeed).toLong()
         }
     }
 }

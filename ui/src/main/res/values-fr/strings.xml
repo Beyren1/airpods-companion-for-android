@@ -18,7 +18,7 @@
     <string name="bg_title">Mode arrière-plan</string>
     <string name="bg_description">Fonctionne même app fermée. Android demandera d’autoriser les notifications et la connexion aux appareils à proximité : cette dernière permet de détecter tout de suite la connexion des écouteurs.</string>
     <string name="autopause_title">Pause automatique</string>
-    <string name="autopause_description">Met en pause quand vous retirez un écouteur ou l’AirPods Max, et reprend quand vous le remettez. Fonctionne en mode arrière-plan.</string>
+    <string name="autopause_description">Met en pause au retrait des écouteurs. La lecture reprend si vous les remettez dans les 3 minutes et si le son revient aux mêmes écouteurs. Nécessite le mode arrière-plan.</string>
     <string name="case_popup_title">Fenêtre à l’ouverture du boîtier</string>
     <string name="case_popup_description">La première fois que vous ouvrez le boîtier près du téléphone, une carte avec la batterie apparaît en bas. Désactivez puis réactivez pour la revoir. Nécessite l’autorisation « Superposition à d’autres applis ».</string>
     <string name="case_popup_done">OK</string>
@@ -201,7 +201,7 @@
     <string name="music_card_description">Pochette, titre et commandes sur l’écran d’accueil et dans la carte à l’ouverture du boîtier.</string>
     <string name="music_needs_background">Les fonctions ci-dessous marchent en mode arrière-plan : activez-le dans les réglages de l’appli.</string>
     <string name="music_autolaunch_title">Lancer le lecteur à la connexion</string>
-    <string name="music_autolaunch_description">Quand vos AirPods se connectent, la musique démarre dans le lecteur choisi. Si le lecteur ne démarre pas en arrière-plan, l’appli l’ouvre (autorisation « Superposition ») ou affiche une notification.</string>
+    <string name="music_autolaunch_description">Lance le lecteur choisi à la connexion uniquement si vous portez les écouteurs et que le son y est dirigé.</string>
     <string name="music_player_title">Lecteur</string>
     <string name="music_player_none">Non choisi</string>
     <string name="music_resume_title">Reprise intelligente</string>

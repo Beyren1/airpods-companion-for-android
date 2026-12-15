@@ -78,18 +78,26 @@ class PodsRepository @Inject constructor(
             if (!namesKnown) return
             val nearby = tracker.snapshot(now(), connectedNames, connectedBatteries + aapBatteries, connectedAddresses)
                 .withConnectedFallback(connectedApple, aapSessions, now() - startedAt)
-            val primary = nearby.primary
-            val session = aapSessions.forModel(primary?.model)
+            val status = nearby.primary
+            if (status == null || !status.connected || !status.advertised) {
+                aapSide = null
+                send(nearby)
+                return
+            }
+            val address = status.owner ?: connectedApple.singleOrNull { device ->
+                status.model in ConnectedNameMatcher.modelsForName(device.name)
+            }?.device?.address
+            val primary = status.copy(audioAddress = address)
+            val session = aapSessions.sessions.firstOrNull { it.address == address }
             // Прямое подключение есть только к подключённым наушникам: накладываем его только на них.
             send(
-                if (session is AapSessionState.Connected && primary != null && primary.connected && primary.advertised) {
+                if (session is AapSessionState.Connected) {
                     val side = AapOverlay.resolveSide(primary, session.device, aapSide)
                     aapSide = side
                     nearby.copy(primary = AapOverlay.apply(primary, session.device, side.primaryIsLeftNow(session.device)))
                 } else {
-                    // Карточка без рекламы уже собрана с данными AAP (см. withConnectedFallback).
                     aapSide = null
-                    nearby
+                    nearby.copy(primary = primary)
                 },
             )
         }
@@ -156,7 +164,8 @@ class PodsRepository @Inject constructor(
         if (primary != null || scanningForMs < FALLBACK_AFTER_MS) return this
         val device = connected.firstOrNull() ?: return this
         val session = sessions.sessions.firstOrNull { it.address == device.device.address } as? AapSessionState.Connected
-        return copy(primary = ConnectedFallback.status(device.name, device.batteryPercent, session?.device, SystemClock.elapsedRealtime()))
+        val status = ConnectedFallback.status(device.name, device.batteryPercent, session?.device, SystemClock.elapsedRealtime())
+        return copy(primary = status.copy(audioAddress = device.device.address))
     }
 
     private fun AdvertisementEvent.fingerprint(owner: String?): PairFingerprint {

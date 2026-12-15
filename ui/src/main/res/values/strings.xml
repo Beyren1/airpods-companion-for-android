@@ -18,7 +18,7 @@
     <string name="bg_title">Background mode</string>
     <string name="bg_description">Works even when the app is closed. Android will ask to allow notifications and connecting to nearby devices: the latter lets the app notice right away when headphones connect.</string>
     <string name="autopause_title">Auto-pause</string>
-    <string name="autopause_description">Pauses when you take out an earbud or remove the Max, and resumes when you put it back. Works in background mode.</string>
+    <string name="autopause_description">Pauses when you remove an earbud or your Max. Resumes if you put them back within 3 minutes and audio is routed to the same headphones. Requires background mode.</string>
     <string name="case_popup_title">Pop-up when opening the case</string>
     <string name="case_popup_description">The first time you open the headphones’ case near the phone, a battery card appears at the bottom. Turn this off and on to show it again. Requires the “Display over other apps” permission.</string>
     <string name="case_popup_done">Done</string>
@@ -201,7 +201,7 @@
     <string name="music_card_description">Cover, title and play controls on the home screen and in the case-open card.</string>
     <string name="music_needs_background">The features below work in background mode: turn it on in the app settings.</string>
     <string name="music_autolaunch_title">Start player on connect</string>
-    <string name="music_autolaunch_description">When your AirPods connect, music starts in the chosen player. If the player cannot start in the background, the app opens it (needs “Display over other apps”) or shows a notification.</string>
+    <string name="music_autolaunch_description">Starts the selected player only if the connected headphones are worn and selected for audio.</string>
     <string name="music_player_title">Player</string>
     <string name="music_player_none">Not chosen</string>
     <string name="music_resume_title">Smart resume</string>
