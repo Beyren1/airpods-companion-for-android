@@ -31,4 +31,13 @@ class AapSessionsTest {
         val sessions = AapSessions(sessions = listOf(connected("AirPods Max", "MAX")))
         assertThat(sessions.forModel(PodsModel.AIRPODS_PRO_2_USB_C)).isNull()
     }
+
+    @Test
+    fun `две пары Max не обмениваются командами`() {
+        val sessions = AapSessions(sessions = listOf(connected("AirPods Max", "A"), connected("AirPods Max", "B")))
+        val status = ConnectedFallback.status("AirPods Max", 90, null, 0).copy(audioAddress = "B")
+        assertThat(sessions.forStatus(status)?.address).isEqualTo("B")
+        assertThat(sessions.forStatus(status.copy(audioAddress = "C"))).isNull()
+        assertThat(sessions.forStatus(status.copy(connected = false))).isNull()
+    }
 }

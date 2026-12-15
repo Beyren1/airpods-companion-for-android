@@ -3,10 +3,19 @@ package dev.podscompanion.ui.battery
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dev.podscompanion.bluetooth.route.AudioRoute
+import dev.podscompanion.bluetooth.scan.ConnectedAudioDevices
 import dev.podscompanion.bluetooth.scan.BluetoothUnavailableException
 import dev.podscompanion.bluetooth.scan.ScanIntensity
+import dev.podscompanion.bluetooth.connect.TakeOverResult
+import dev.podscompanion.data.PodsTakeOver
+import dev.podscompanion.data.link.DeviceLink
+import dev.podscompanion.data.link.LinkedPc
 import dev.podscompanion.data.PodsRepository
+import dev.podscompanion.data.PodsStatus
 import dev.podscompanion.data.NearbyPods
+import dev.podscompanion.data.sameDisplayAs
+import kotlinx.coroutines.flow.distinctUntilChanged
 import dev.podscompanion.data.aap.AapLog
 import dev.podscompanion.data.aap.AapRepository
 import dev.podscompanion.data.aap.AapSessions
@@ -35,6 +44,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import android.os.SystemClock
 import dev.podscompanion.protocol.aap.AxisRecorder
@@ -66,6 +76,14 @@ sealed interface CalibrationState {
     data class Failed(val noData: Boolean, val details: String = "") : CalibrationState
 }
 
+/** Кнопка «Подключить к телефону»: забрать наушники с другого устройства (например, с ПК). */
+sealed interface TakeOverState {
+    data object Idle : TakeOverState
+    data object Working : TakeOverState
+    /** Не вышло: открыто системное окно выбора устройства. */
+    data object Failed : TakeOverState
+}
+
 sealed interface BatteryUiState {
     data object Searching : BatteryUiState
     data class Found(val nearby: NearbyPods) : BatteryUiState
@@ -80,7 +98,69 @@ class BatteryViewModel @Inject constructor(
     autoPauseLog: AutoPauseLog,
     private val aapRepository: AapRepository,
     private val aapLogger: AapLog,
+    private val connector: PodsTakeOver,
+    private val deviceLink: DeviceLink,
+    private val audioRoute: AudioRoute,
+    private val connectedAudio: ConnectedAudioDevices,
 ) : ViewModel() {
+
+    enum class PcTransfer { IDLE, BUSY, RELEASED, CONNECTED, MANUAL }
+
+    private val _pcTransfer = MutableStateFlow(PcTransfer.IDLE)
+    val pcTransfer = _pcTransfer.asStateFlow()
+
+    fun releaseForPc() {
+        val status = (state.value as? BatteryUiState.Found)?.nearby?.primary ?: return
+        val address = status.audioAddress ?: return
+        if (!status.connected || _pcTransfer.value != PcTransfer.IDLE) return
+        _pcTransfer.value = PcTransfer.BUSY
+        viewModelScope.launch {
+            val linked = linkedPc.value != null
+            val released = if (linked) deviceLink.give(address) else withTimeoutOrNull(4_000) {
+                val devices = connectedAudio.devices()
+                val target = devices.first()?.singleOrNull { it.device.address == address }
+                    ?: return@withTimeoutOrNull false
+                audioRoute.releaseForPc(target.device, { aapLogger.add("ПК: $it") }) {
+                    devices.first { list -> list != null && list.none { it.device.address == address } }
+                    true
+                }
+            } == true
+            _pcTransfer.value = when {
+                !released -> PcTransfer.MANUAL
+                linked -> PcTransfer.CONNECTED
+                else -> PcTransfer.RELEASED
+            }
+            delay(5_000)
+            _pcTransfer.value = PcTransfer.IDLE
+        }
+    }
+
+    /** ПК с программой Pods Companion на связи (последний, от кого было слышно); null — нет. */
+    val linkedPc: StateFlow<LinkedPc?> = deviceLink.peers
+        .map { peers -> peers.firstOrNull { pc -> pc.pods.any { it.here } } ?: peers.maxByOrNull { it.lastSeenMs } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    private val _takeOver = MutableStateFlow<TakeOverState>(TakeOverState.Idle)
+    val takeOverState: StateFlow<TakeOverState> = _takeOver.asStateFlow()
+
+    /**
+     * Забрать наушники [pods] на телефон. Свои наушники узнаём по ключу из рекламы ([PodsStatus.owner]),
+     * иначе — по имени среди сопряжённых. Какой способ сработал, пишется в журнал соединения.
+     */
+    fun takeOver(pods: PodsStatus) {
+        if (_takeOver.value == TakeOverState.Working) return
+        viewModelScope.launch {
+            _takeOver.value = TakeOverState.Working
+            val result = connector.takeOver(pods, "кнопка")
+            if (result is TakeOverResult.Connected) {
+                _takeOver.value = TakeOverState.Idle
+            } else {
+                aapLogger.add("забрать: не вышло, открываю окно выбора устройства")
+                connector.openOutputSwitcher()
+                _takeOver.value = TakeOverState.Failed
+            }
+        }
+    }
 
     /** Прямое подключение к наушникам (расширенный режим). */
     val aapSessions: StateFlow<AapSessions> = aapRepository.state
@@ -231,14 +311,20 @@ class BatteryViewModel @Inject constructor(
                     )
                 }
         }
+        .onEach { if (_refreshing.value && it !is BatteryUiState.Searching) stopRefreshing() }
+        .distinctUntilChanged { old, new ->
+            old is BatteryUiState.Found && new is BatteryUiState.Found && old.nearby.sameDisplayAs(new.nearby)
+        }
         .throttleLatest(UI_FRAME_MS)
-        .onEach { if (it !is BatteryUiState.Searching) stopRefreshing() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BatteryUiState.Searching)
 
-    /** Свайп вниз: перезапуск скана. Индикатор крутится до первого результата, но не дольше 5 с. */
+    /** Свайп перезапускает радио, после ошибки — подписку целиком. */
     fun refresh() {
         _refreshing.value = true
-        restarts.value++
+        when (state.value) {
+            is BatteryUiState.Error, BatteryUiState.BluetoothOff -> restarts.value++
+            else -> repository.refreshScan()
+        }
         refreshTimeout?.cancel()
         refreshTimeout = viewModelScope.launch {
             delay(5_000)

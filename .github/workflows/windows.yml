@@ -1,0 +1,71 @@
+name: Windows CI
+
+on:
+  pull_request:
+    paths: ['windows/**', '.github/workflows/windows.yml']
+  push:
+    branches: [main]
+    paths: ['windows/**', '.github/workflows/windows.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Test standalone Bluetooth shortcuts
+        run: windows\build.cmd
+        shell: cmd
+      - name: Unit tests
+        run: dotnet test windows/tests/PodsCompanion.Core.Tests
+      - name: Version
+        id: version
+        shell: bash
+        run: echo "value=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' windows/src/PodsCompanion.App/PodsCompanion.App.csproj)" >> "$GITHUB_OUTPUT"
+      # Один exe со всем нужным внутри: ставить .NET на ПК не нужно.
+      - name: Build app
+        run: >
+          dotnet publish windows/src/PodsCompanion.App -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true -o windows/out
+      - name: Verify the packaged app opens its main window
+        shell: pwsh
+        run: |
+          $app = Start-Process -FilePath "$PWD/windows/out/PodsCompanion.exe" -PassThru
+          try {
+            for ($i=0; $i -lt 100; $i++) {
+              Start-Sleep -Milliseconds 250
+              $app.Refresh()
+              if ($app.HasExited) { throw "Early exit $($app.ExitCode)" }
+              if ($app.MainWindowHandle -ne 0 -and $app.MainWindowTitle -eq "Pods Companion") {
+                Write-Host "Visible window: $($app.MainWindowTitle)"
+                break
+              }
+            }
+            if ($app.MainWindowTitle -ne "Pods Companion") { throw "Expected visible Pods Companion window" }
+            Start-Sleep 2
+            $app.Refresh()
+            if ($app.HasExited -or $app.MainWindowHandle -eq 0) { throw "Window disappeared" }
+          } finally {
+            if (!$app.HasExited) { $app.Kill() }
+          }
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /DAppVersion=${{ steps.version.outputs.value }} windows/installer/PodsCompanion.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PodsCompanion-windows
+          path: |
+            windows/out/PodsCompanion.exe
+            windows/out/PodsCompanion-Setup.exe

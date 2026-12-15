@@ -17,12 +17,17 @@ class EarDetectionPolicy(
     private val confirmationsToResume: Int = 1,
     /** После паузы/продолжения столько миллисекунд не реагируем на обратное: гасит «эхо» от запоздавших пакетов. */
     private val cooldownMs: Long = 3_000,
+    private val resumeWindowMs: Long = 3 * 60_000L,
 ) {
     private var stableWorn: Boolean? = null
     private var candidate: Boolean? = null
     private var candidateCount = 0
-    private var pausedByUs = false
+    private var pausedAtMs: Long? = null
     private var lastActionAtMs = Long.MIN_VALUE / 2
+
+    /** Запрос AudioManager нужен при снятии или пока можно отменить нашу паузу. */
+    fun needsPlaybackState(worn: Boolean?): Boolean =
+        worn != null && (pausedAtMs != null || (!worn && stableWorn == true))
 
     /**
      * @param worn наушники полностью надеты (оба в ушах; у Max — на голове); null — наушников не видно.
@@ -33,6 +38,12 @@ class EarDetectionPolicy(
         if (worn == null) {
             reset()
             return null
+        }
+        val pausedAt = pausedAtMs
+        if (pausedAt != null && (!withinWindow(pausedAt, nowMs) ||
+                (musicPlaying && (worn || nowMs - pausedAt >= cooldownMs)))) {
+            // Первые пакеты после Pause могут прийти до остановки плеера.
+            pausedAtMs = null
         }
         if (worn != candidate) {
             candidate = worn
@@ -49,12 +60,12 @@ class EarDetectionPolicy(
 
         return when {
             !worn && musicPlaying -> {
-                pausedByUs = true
+                pausedAtMs = nowMs
                 lastActionAtMs = nowMs
                 MediaAction.PAUSE
             }
-            worn && pausedByUs -> {
-                pausedByUs = false
+            worn && pausedAtMs != null -> {
+                pausedAtMs = null
                 lastActionAtMs = nowMs
                 MediaAction.RESUME
             }
@@ -62,11 +73,15 @@ class EarDetectionPolicy(
         }
     }
 
+    /** Проверяется ещё раз после ожидания Bluetooth, в том числе после сна телефона. */
+    fun withinWindow(pausedAt: Long, nowMs: Long): Boolean = nowMs - pausedAt in 0 until resumeWindowMs
+
     /** Пользователь сам нажал play/выключил настройку: забываем, что пауза была наша. */
     fun reset() {
         stableWorn = null
         candidate = null
         candidateCount = 0
-        pausedByUs = false
+        lastActionAtMs = Long.MIN_VALUE / 2
+        pausedAtMs = null
     }
 }

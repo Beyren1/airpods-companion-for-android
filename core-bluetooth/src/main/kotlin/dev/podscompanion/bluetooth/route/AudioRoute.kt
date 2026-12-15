@@ -10,19 +10,26 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaRouter2
 import android.os.Build
 import android.provider.Settings
+import android.view.KeyEvent
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.lang.reflect.InvocationTargetException
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /** Похоже ли устройство на машину: так о себе сообщают магнитолы и автомобильные гарнитуры. */
 @SuppressLint("MissingPermission")
@@ -59,9 +66,64 @@ class AudioRoute @Inject constructor(
         val name = runCatching { device.displayName() }.getOrNull()
         return outputs.any { out ->
             out.address.equals(device.address, ignoreCase = true) ||
-                (name != null && out.productName?.toString() == name)
+                (out.address.isNullOrBlank() && name != null && out.productName?.toString() == name)
         }
     }
+
+    @Volatile private var releasingAddress: String? = null
+
+    /** Освобождаем только выбранную пару, не меняя сопряжение и настройки автоподключения. */
+    suspend fun releaseForPc(
+        device: BluetoothDevice,
+        log: (String) -> Unit,
+        awaitDisconnect: suspend () -> Boolean,
+    ): Boolean {
+        if (releasingAddress != null || audioManager.mode != AudioManager.MODE_NORMAL) return false
+        val address = device.address
+        val wasPlaying = audioManager.isMusicActive && isMediaOutput(address)
+        releasingAddress = address
+        try {
+            if (wasPlaying) {
+                for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                    audioManager.dispatchMediaKeyEvent(KeyEvent(action, KeyEvent.KEYCODE_MEDIA_PAUSE))
+                }
+            }
+            exemptHiddenApis()
+            // Один вызов для всех профилей, если прошивка его разрешает.
+            val accepted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && runCatching {
+                BluetoothDevice::class.java.getMethod("disconnect").invoke(device) == 0
+            }.getOrDefault(false)
+            if (!accepted && !disconnectProfiles(device, log)) return false
+            return awaitDisconnect()
+        } catch (e: SecurityException) {
+            log("Android запретил отключение")
+            return false
+        } finally {
+            releasingAddress = null
+        }
+    }
+
+    /** Проверяем маршрут музыки перед автоматическим Play. Любой второй выход небезопасен. */
+    fun isMediaOutput(address: String): Boolean = runCatching {
+        if (address == releasingAddress) return false
+        val output = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            audioManager.getAudioDevicesForAttributes(mediaAttributes).singleOrNull()
+        } else {
+            // До Android 13 доступен только список выходов. Не угадываем между несколькими A2DP.
+            val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            if (outputs.any { it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET || it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                    it.type == AudioDeviceInfo.TYPE_USB_DEVICE }) return false
+            outputs.singleOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
+        }
+        output != null && output.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP &&
+            output.address.equals(address, ignoreCase = true)
+    }.getOrDefault(false)
+
+    private val mediaAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+        .build()
 
     /** Попросить систему сделать [device] активным для музыки и звонков. true — система согласилась. */
     @SuppressLint("MissingPermission")
@@ -102,20 +164,8 @@ class AudioRoute @Inject constructor(
     @SuppressLint("MissingPermission")
     suspend fun disconnectAudio(device: BluetoothDevice, log: (String) -> Unit): Boolean {
         exemptHiddenApis()
+        if (disconnectProfiles(device, log)) return true
         var any = false
-        for ((name, profile) in listOf("A2DP" to BluetoothProfile.A2DP, "HFP" to BluetoothProfile.HEADSET)) {
-            val result = runCatching { profileCall(profile, device, "disconnect") }
-            val error = result.exceptionOrNull()?.unwrap()
-            when {
-                error != null -> log("$name.disconnect — ${error.javaClass.simpleName}: ${error.message}")
-                result.getOrNull() == false -> log("$name.disconnect — система ответила false")
-                else -> {
-                    log("$name.disconnect — принято")
-                    any = true
-                }
-            }
-        }
-        if (any) return true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             // Возвращает код BluetoothStatusCodes: 0 — принято.
             val result = runCatching { BluetoothDevice::class.java.getMethod("disconnect").invoke(device) }
@@ -131,6 +181,20 @@ class AudioRoute @Inject constructor(
             }
         }
         return any
+    }
+
+    /** Прокси A2DP и HFP независимы. Не ждём таймаута одного перед запросом второго. */
+    private suspend fun disconnectProfiles(device: BluetoothDevice, log: (String) -> Unit): Boolean = coroutineScope {
+        listOf("A2DP" to BluetoothProfile.A2DP, "HFP" to BluetoothProfile.HEADSET).map { (name, profile) ->
+            async {
+                val result = runCatching { profileCall(profile, device, "disconnect") }
+                    .onFailure { if (it is CancellationException) throw it }
+                val accepted = result.isSuccess && result.getOrNull() != false
+                val detail = result.exceptionOrNull()?.unwrap()?.message ?: "отказ"
+                log("$name.disconnect — " + if (accepted) "принято" else detail)
+                accepted
+            }
+        }.awaitAll().any { it }
     }
 
     /** Вернуть наушникам звук (после машины). Тот же набор скрытых вызовов, только connect. */
@@ -238,13 +302,18 @@ class AudioRoute @Inject constructor(
         val adapter = adapter() ?: error("нет Bluetooth")
         val proxy = withTimeoutOrNull(PROXY_TIMEOUT_MS) {
             suspendCancellableCoroutine<BluetoothProfile> { cont ->
-                adapter.getProfileProxy(context, object : BluetoothProfile.ServiceListener {
+                val bound = adapter.getProfileProxy(context, object : BluetoothProfile.ServiceListener {
                     override fun onServiceConnected(p: Int, proxy: BluetoothProfile) {
-                        if (cont.isActive) cont.resume(proxy)
+                        if (cont.isActive) {
+                            cont.resume(proxy) { _, value, _ -> runCatching { adapter.closeProfileProxy(p, value) } }
+                        } else {
+                            runCatching { adapter.closeProfileProxy(p, proxy) }
+                        }
                     }
 
                     override fun onServiceDisconnected(p: Int) = Unit
                 }, profile)
+                if (!bound && cont.isActive) cont.resumeWithException(IllegalStateException("профиль недоступен"))
             }
         } ?: error("профиль недоступен")
         try {

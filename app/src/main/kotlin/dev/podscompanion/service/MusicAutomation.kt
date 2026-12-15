@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import dev.podscompanion.R
@@ -32,6 +33,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 
 /**
@@ -47,10 +49,11 @@ internal class MusicAutomation(
     private val aap: AapRepository,
     private val connectedAudio: ConnectedAudioDevices,
     private val log: AutoPauseLog,
+    private val canPlay: (String, Long) -> Boolean,
     private val settings: () -> AppSettings,
 ) {
     private val smartResume = SmartResume()
-    private val modeSwitcher = AppModeSwitcher()
+    private val modeSwitchers = mutableMapOf<String, AppModeSwitcher>()
     private val notifications = context.getSystemService(NotificationManager::class.java)
     private var launchJob: Job? = null
 
@@ -59,12 +62,17 @@ internal class MusicAutomation(
         scope.launch { watchConnections(scope) }
         scope.launch {
             settingsFlow.map { it.appModes }.distinctUntilChanged()
-                .flatMapLatest { enabled -> if (enabled) playingWithHeadphones() else flowOf(null) }
+                .flatMapLatest { enabled ->
+                    if (enabled) playingWithHeadphones(settingsFlow) else flowOf(null)
+                }
                 .collect { state ->
-                    val (pkg, connected) = state ?: Pair<String?, List<AapSessionState.Connected>>(null, emptyList())
-                    // Наушники отключили или функцию выключили: при следующем подключении правило сработает снова.
-                    // На паузе (pkg == null) не сбрасываем, чтобы не перебить режим, который пользователь выбрал сам.
-                    if (connected.isEmpty()) modeSwitcher.reset() else if (pkg != null) applyAppMode(pkg, connected)
+                    if (state == null) {
+                        modeSwitchers.clear()
+                        return@collect
+                    }
+                    val (pkg, connected, rules) = state
+                    modeSwitchers.keys.retainAll(connected.map { it.address }.toSet())
+                    if (pkg != null) applyAppMode(pkg, connected, rules)
                 }
         }
     }
@@ -72,14 +80,14 @@ internal class MusicAutomation(
     // ---------- Умное продолжение ----------
 
     /** Автопауза: наушники сняли. */
-    fun onAutoPause(nowMs: Long) = smartResume.onPaused(nowMs)
+    fun onAutoPause(nowMs: Long) {
+        launchJob?.cancel()
+        smartResume.onPaused(nowMs)
+    }
 
     /** Наушники надели, сейчас пойдёт «play»: после долгого перерыва сначала отматываем назад. */
-    fun beforeAutoResume(nowMs: Long) {
-        val rewind = smartResume.shouldRewind(nowMs)
-        if (!rewind || !settings().smartResume) return
-        if (media.rewind(smartResume.rewindMs)) log.add("→ назад на ${smartResume.rewindMs / 1000} с")
-    }
+    fun rewindForResume(nowMs: Long): Long =
+        if (smartResume.shouldRewind(nowMs) && settings().smartResume) smartResume.rewindMs else 0L
 
     // ---------- Автозапуск плеера ----------
 
@@ -88,35 +96,51 @@ internal class MusicAutomation(
         var known: Set<String>? = null
         connectedAudio.devices().collect { devices ->
             // null — нет разрешения «Устройства поблизости»: не знаем, что подключено.
-            val apple = devices?.filter(::isApple)?.map { it.device.address }?.toSet() ?: return@collect
+            val apple = devices?.filter(::isApple)?.map { it.device.address }?.toSet()
             val previous = known
+            if (apple == previous) return@collect
+            launchJob?.cancel()
             known = apple
+            if (apple == null) return@collect
             // Первый список после запуска сервиса — то, что уже было подключено: это не новое подключение.
-            if (previous == null || (apple - previous).isEmpty()) return@collect
+            if (previous == null) return@collect
+            val address = (apple - previous).singleOrNull() ?: return@collect
             val current = settings()
             val pkg = current.autoLaunchPackage
             if (!current.autoLaunch || pkg == null) return@collect
-            launchJob?.cancel()
-            launchJob = scope.launch { autoLaunch(pkg) }
+            launchJob = scope.launch { autoLaunch(pkg, address) }
         }
     }
 
-    private suspend fun autoLaunch(pkg: String) {
+    private suspend fun autoLaunch(pkg: String, address: String) {
+        val started = SystemClock.elapsedRealtime()
+        fun allowed(): Boolean {
+            val current = settings()
+            return current.autoLaunch && current.autoLaunchPackage == pkg &&
+                SystemClock.elapsedRealtime() - started < 30_000 && canPlay(address, started)
+        }
         // Ждём, пока звук переключится на наушники, иначе первые секунды сыграют из динамика.
         delay(ROUTE_SETTLE_MS)
-        if (media.anyPlaying()) {
-            log.add("автозапуск: уже что-то играет")
-            return
+        // Дожидаемся сведений об ушах (карточка по AAP появляется через 6 с).
+        val ready = withTimeoutOrNull(8_000) {
+            while (!allowed()) {
+                if (media.anyPlaying()) return@withTimeoutOrNull false
+                delay(POLL_MS)
+            }
+            true
         }
+        if (ready != true || !allowed()) return
         val name = media.appLabel(pkg)
         if (media.play(pkg) && waitPlaying(pkg, 3_000)) {
             log.add("автозапуск: $name, продолжение")
             return
         }
-        if (media.playViaBrowser(pkg) && waitPlaying(pkg, 4_000)) {
+        if (!allowed()) return
+        if (media.playViaBrowser(pkg, ::allowed) && waitPlaying(pkg, 4_000)) {
             log.add("автозапуск: $name, включён в фоне")
             return
         }
+        if (!allowed()) return
         val intent = context.packageManager.getLaunchIntentForPackage(pkg)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (intent == null) {
             log.add("автозапуск: $name не найден")
@@ -128,7 +152,7 @@ internal class MusicAutomation(
             // Плеер открылся: ждём его сессию и жмём «play».
             repeat(LAUNCH_WAIT_STEPS) {
                 delay(POLL_MS)
-                if (media.isPlaying(pkg)) return
+                if (!allowed()) return
                 if (media.play(pkg)) return
             }
             return
@@ -167,18 +191,27 @@ internal class MusicAutomation(
     // ---------- Режим под приложение ----------
 
     /** Какое приложение играет (null — ничего) и какие наушники подключены напрямую. */
-    private fun playingWithHeadphones(): Flow<Pair<String?, List<AapSessionState.Connected>>?> = combine(
+    private fun playingWithHeadphones(settingsFlow: Flow<AppSettings>) = combine(
         media.nowPlaying.map { it?.takeIf { np -> np.playing }?.packageName }.distinctUntilChanged(),
-        aap.state.map { sessions -> sessions.sessions.filterIsInstance<AapSessionState.Connected>() }
-            .distinctUntilChanged { a, b -> a.map { it.address } == b.map { it.address } },
-    ) { pkg, connected -> pkg to connected }
+        aap.state.map { sessions ->
+            // Соединение устанавливается до первого ответа о режиме. Не тратим правило раньше времени.
+            sessions.sessions.filterIsInstance<AapSessionState.Connected>()
+                .filter { it.device.listeningMode != null && it.device.listeningMode != ListeningMode.UNKNOWN }
+        }.distinctUntilChanged { a, b -> a.map { it.address } == b.map { it.address } },
+        settingsFlow.map { it.appModeRules }.distinctUntilChanged(),
+    ) { pkg, connected, rules -> Triple(pkg, connected, rules) }
 
-    private fun applyAppMode(pkg: String, connected: List<AapSessionState.Connected>) {
-        val mode = modeSwitcher.onPlaying(pkg, settings().appModeRules) ?: return
+    private fun applyAppMode(
+        pkg: String,
+        connected: List<AapSessionState.Connected>,
+        rules: Map<String, ListeningMode>,
+    ) {
         connected.forEach { session ->
+            val switcher = modeSwitchers.getOrPut(session.address) { AppModeSwitcher() }
+            val mode = switcher.onPlaying(pkg, rules) ?: return@forEach
             if (!supports(session, mode)) return@forEach
             log.add("режим для ${media.appLabel(pkg)}: $mode · ${session.deviceName}")
-            aap.send(session.address, AapCommand.SetListeningMode(mode))
+            aap.send(session.address, AapCommand.SetListeningMode(mode), automatic = true)
         }
     }
 

@@ -17,6 +17,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import dagger.hilt.android.AndroidEntryPoint
 import dev.podscompanion.bluetooth.route.AudioRoute
 import dev.podscompanion.data.settings.SettingsRepository
+import dev.podscompanion.data.settings.ThemeMode
 import dev.podscompanion.service.PodsService
 import dev.podscompanion.ui.PodsNavHost
 import dev.podscompanion.ui.permissions.ScanPermissions
@@ -25,11 +26,10 @@ import dev.podscompanion.ui.theme.AppTheme
 import dev.podscompanion.ui.theme.PodsCompanionTheme
 import dev.podscompanion.ui.theme.isDark
 import javax.inject.Inject
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -44,14 +44,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Тему читаем до первого кадра, иначе при тёмной теме на миг мелькнёт светлая.
-        // DataStore отвечает за миллисекунды, поэтому ждать на главном потоке тут можно.
-        val initial = runBlocking { settings.settings.first() }
+        // Чтение DataStore не блокирует главный поток. Не рисуем контент в неверной теме.
+        val themes: Flow<ThemeMode?> = settings.settings.map { it.theme }.distinctUntilChanged()
         enableEdgeToEdge()
         handleIntent(intent)
         setContent {
-            val appSettings by settings.settings.collectAsStateWithLifecycle(initial)
-            val dark = appSettings.theme.isDark()
+            val theme by themes.collectAsStateWithLifecycle(initialValue = null)
+            val mode = theme ?: return@setContent
+            val dark = mode.isDark()
+            LaunchedEffect(mode) { AppTheme.applyToSystem(this@MainActivity, mode) }
             // Значки строки состояния: тёмные на светлой теме, светлые на тёмной.
             LaunchedEffect(dark) {
                 enableEdgeToEdge(
@@ -59,7 +60,7 @@ class MainActivity : ComponentActivity() {
                     navigationBarStyle = SystemBarStyle.auto(LIGHT_SCRIM, DARK_SCRIM) { dark },
                 )
             }
-            PodsCompanionTheme(appSettings.theme) {
+            PodsCompanionTheme(mode) {
                 PodsNavHost()
             }
         }
@@ -76,9 +77,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-        }
-        lifecycleScope.launch {
-            settings.settings.map { it.theme }.distinctUntilChanged().collect { AppTheme.applyToSystem(this@MainActivity, it) }
         }
     }
 

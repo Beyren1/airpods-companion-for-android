@@ -81,4 +81,51 @@ class EarDetectionPolicyTest {
         // Второй наушник ещё шлёт старое состояние, музыка уже играет.
         assertThat(feed(worn = false, playing = true, times = 1)).isNull()
     }
+
+    @Test
+    fun `запоздалое надевание после сна телефона не запускает музыку`() {
+        policy.onUpdate(true, true, 0)
+        policy.onUpdate(false, true, 1_000)
+        assertThat(policy.onUpdate(true, false, 181_000)).isNull()
+        assertThat(policy.onUpdate(true, false, 185_000)).isNull()
+        assertThat(policy.onUpdate(false, true, 190_000)).isEqualTo(MediaAction.PAUSE)
+        assertThat(policy.onUpdate(true, false, 195_000)).isEqualTo(MediaAction.RESUME)
+    }
+
+    @Test
+    fun `пакеты снятых наушников не продлевают окно`() {
+        policy.onUpdate(true, true, 0)
+        policy.onUpdate(false, true, 1_000)
+        for (t in 2_000L..200_000L step 1_000L) policy.onUpdate(false, false, t)
+        assertThat(policy.onUpdate(true, false, 201_000)).isNull()
+    }
+
+    @Test
+    fun `ручной запуск и пауза отменяют автопродолжение`() {
+        policy.onUpdate(true, true, 0)
+        policy.onUpdate(false, true, 1_000)
+        policy.onUpdate(false, true, 6_000)
+        policy.onUpdate(false, false, 7_000)
+        assertThat(policy.onUpdate(true, false, 10_000)).isNull()
+    }
+
+    @Test
+    fun `время на восстановление маршрута входит в лимит`() {
+        assertThat(policy.withinWindow(1_000, 180_999)).isTrue()
+        assertThat(policy.withinWindow(1_000, 181_000)).isFalse()
+    }
+
+    @Test
+    fun `повторные пакеты без автопаузы не требуют опроса Android`() {
+        assertThat(policy.needsPlaybackState(true)).isFalse()
+        policy.onUpdate(true, false, 0)
+        assertThat(policy.needsPlaybackState(true)).isFalse()
+        assertThat(policy.needsPlaybackState(false)).isTrue()
+        policy.onUpdate(false, true, 1_000)
+        assertThat(policy.needsPlaybackState(false)).isTrue()
+        assertThat(policy.needsPlaybackState(true)).isTrue()
+        policy.onUpdate(false, false, 181_000)
+        assertThat(policy.needsPlaybackState(false)).isFalse()
+        assertThat(policy.needsPlaybackState(true)).isFalse()
+    }
 }

@@ -39,4 +39,13 @@ class ConnectedNameMatcherTest {
         assertThat(ConnectedNameMatcher.bestMatch(listOf(PodsModel.AIRPODS_PRO_2_USB_C), listOf("AirPods Max"))).isNull()
         assertThat(ConnectedNameMatcher.knownModels(listOf("AirPods Max"))).contains(PodsModel.AIRPODS_MAX_USB_C)
     }
+
+    @Test
+    fun `результат сохраняется после вытеснения имени из кеша`() {
+        val name = "AirPods Max (USB-C) — тест"
+        val expected = ConnectedNameMatcher.modelsForName(name)
+        repeat(64) { ConnectedNameMatcher.modelsForName("AirPods Pro $it") }
+        assertThat(ConnectedNameMatcher.modelsForName(name)).isEqualTo(expected)
+        assertThat(expected).contains(PodsModel.AIRPODS_MAX_USB_C)
+    }
 }

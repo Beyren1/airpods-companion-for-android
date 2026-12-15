@@ -58,6 +58,7 @@ internal class PodsNotifications(private val context: Context) {
 
     /** Что сейчас в шторке: новое уведомление шлём, только если текст изменился. */
     private var shown: Pair<String, String>? = null
+    private var previous: PodsStatus? = null
 
     /**
      * Статус приходит с каждым рекламным пакетом (несколько раз в секунду), а меняется в нём обычно
@@ -65,6 +66,12 @@ internal class PodsNotifications(private val context: Context) {
      * поэтому без проверки шторка обновлялась впустую и могла не показать настоящее изменение.
      */
     fun update(status: PodsStatus?) {
+        val old = previous
+        if (old != null && status != null && old.model == status.model &&
+            old.left == status.left && old.right == status.right && old.primary == status.primary &&
+            old.caseBattery == status.caseBattery && old.caseCharging == status.caseCharging &&
+            old.caseBatteryRemembered == status.caseBatteryRemembered) return
+        previous = status
         val content = title(status) to text(status)
         if (content == shown) return
         shown = content
@@ -92,6 +99,39 @@ internal class PodsNotifications(private val context: Context) {
         return if (charging) "⚡$value" else value
     }
 
+    /**
+     * Наушники подключены к ПК [pcName] (по связи с программой на ПК): отдельное уведомление
+     * с кнопкой «Забрать», чтобы не открывать приложение. null — убрать.
+     */
+    fun showOnPc(pcName: String?) {
+        if (pcName == shownPc) return
+        shownPc = pcName
+        if (pcName == null) {
+            manager.cancel(PC_NOTIFICATION_ID)
+            return
+        }
+        // Сервис уже работает на переднем плане, поэтому запуск из уведомления разрешён и в фоне.
+        val take = PendingIntent.getForegroundService(
+            context,
+            4,
+            Intent(context, PodsService::class.java).setAction(PodsService.ACTION_TAKE_FROM_PC),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_pods)
+            .setContentTitle(context.getString(R.string.notif_on_pc_title, pcName))
+            .setContentText(context.getString(R.string.notif_on_pc_text))
+            .setContentIntent(openApp())
+            .addAction(0, context.getString(R.string.notif_on_pc_take), take)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .build()
+        runCatching { manager.notify(PC_NOTIFICATION_ID, notification) }
+    }
+
+    private var shownPc: String? = null
+
     private fun openApp(): PendingIntent = PendingIntent.getActivity(
         context,
         0,
@@ -103,5 +143,6 @@ internal class PodsNotifications(private val context: Context) {
         const val CHANNEL_ID = dev.podscompanion.ui.battery.SERVICE_NOTIFICATION_CHANNEL_ID
         private const val OLD_CHANNEL_ID = "pods_status"
         const val NOTIFICATION_ID = 1
+        const val PC_NOTIFICATION_ID = 5
     }
 }

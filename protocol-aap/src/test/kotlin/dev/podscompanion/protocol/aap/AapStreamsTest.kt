@@ -28,4 +28,13 @@ class AapStreamsTest {
         assertThat(Hex.encode(AapStreams.request(0x73, AapStreams.ALTERNATE_HEAD_STREAM, on = true)))
             .isEqualTo("04 00 04 00 17 00 00 00 10 00 0F 00 08 73 42 0B 08 10 10 02 1A 05 01 40 9C 00 00")
     }
+
+    @Test
+    fun `hex поддерживает все байты и пустой разделитель`() {
+        val bytes = ByteArray(256) { it.toByte() }
+        assertThat(Hex.encode(byteArrayOf())).isEmpty()
+        assertThat(Hex.encode(bytes, "")).isEqualTo(bytes.joinToString("") { "%02X".format(it.toInt() and 255) })
+        assertThat(Hex.decode(Hex.encode(bytes, ":"))).isEqualTo(bytes)
+        assertThat(Hex.encode(byteArrayOf(15, -1), " - ")).isEqualTo("0F - FF")
+    }
 }

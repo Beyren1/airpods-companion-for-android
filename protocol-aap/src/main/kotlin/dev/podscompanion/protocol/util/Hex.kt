@@ -2,8 +2,19 @@ package dev.podscompanion.protocol.util
 
 /** Утилиты для hex-дампов: в логах и тестах удобнее читать "07 19 01 ..." чем массив чисел. */
 object Hex {
-    fun encode(bytes: ByteArray, separator: String = " "): String =
-        bytes.joinToString(separator) { "%02X".format(it.toInt() and 0xFF) }
+    private const val DIGITS = "0123456789ABCDEF"
+
+    fun encode(bytes: ByteArray, separator: String = " "): String {
+        if (bytes.isEmpty()) return ""
+        return buildString(bytes.size * 2 + (bytes.size - 1) * separator.length) {
+            for (i in bytes.indices) {
+                if (i > 0) append(separator)
+                val value = bytes.u8(i)
+                append(DIGITS[value ushr 4])
+                append(DIGITS[value and 15])
+            }
+        }
+    }
 
     /** Принимает "0719 01-0E", "07 19 01 0e" и т. п.: пробелы, двоеточия и дефисы игнорируются. */
     fun decode(text: String): ByteArray {

@@ -28,22 +28,27 @@ class SmartResume(
 
 /**
  * Режим шумоподавления под приложение: когда начинает играть другое приложение, для которого
- * выбран режим, включаем его. Только при смене приложения: если пользователь сам поменял режим,
+ * выбран режим, включаем его. При смене приложения или его правила. Если пользователь сам поменял режим,
  * пауза и продолжение в том же приложении его не перебьют.
  */
 class AppModeSwitcher {
     private var lastPackage: String? = null
+    private var lastRule: ListeningMode? = null
 
     /** [playingPackage] — что играет сейчас (null — ничего). Возвращает режим, который пора включить. */
     fun onPlaying(playingPackage: String?, rules: Map<String, ListeningMode>): ListeningMode? {
-        if (playingPackage == null || playingPackage == lastPackage) return null
+        if (playingPackage == null) return null
+        val rule = rules[playingPackage]
+        if (playingPackage == lastPackage && rule == lastRule) return null
         lastPackage = playingPackage
-        return rules[playingPackage]
+        lastRule = rule
+        return rule
     }
 
     /** Наушники отключили: при следующем подключении правило сработает снова. */
     fun reset() {
         lastPackage = null
+        lastRule = null
     }
 }
 

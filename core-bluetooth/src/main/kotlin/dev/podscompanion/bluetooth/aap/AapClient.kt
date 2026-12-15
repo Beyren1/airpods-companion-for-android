@@ -40,7 +40,11 @@ class AapClient @Inject constructor() {
 
     @SuppressLint("MissingPermission")
     /** @param outgoing команды, которые нужно отправить наушникам, пока соединение открыто. */
-    fun connect(device: BluetoothDevice, outgoing: ReceiveChannel<ByteArray>): Flow<AapIo> = callbackFlow {
+    fun connect(
+        device: BluetoothDevice,
+        outgoing: ReceiveChannel<ByteArray>,
+        canWrite: (ByteArray) -> Boolean = { true },
+    ): Flow<AapIo> = callbackFlow {
         val socket = L2capSockets.create(device, Aap.PSM)
         // read() блокирует поток, поэтому читаем на IO. Отмена Flow закроет сокет в awaitClose,
         // и read() сразу выбросит исключение (аналог shutdown() у сокета в C++).
@@ -59,7 +63,8 @@ class AapClient @Inject constructor() {
                 val output = socket.outputStream
                 // Писать в сокет могут сразу несколько корутин (команды и повтор подписки): по очереди.
                 val writeLock = Mutex()
-                suspend fun write(packet: ByteArray) = writeLock.withLock {
+                suspend fun write(packet: ByteArray, queued: Boolean = false) = writeLock.withLock {
+                    if (queued && !canWrite(packet)) return@withLock
                     output.write(packet)
                     output.flush()
                     send(AapIo.Sent(packet))
@@ -73,7 +78,7 @@ class AapClient @Inject constructor() {
                     write(Aap.HANDSHAKE)
                     withTimeoutOrNull(HANDSHAKE_WAIT_MS) { handshakeAnswered.await() }
                     for (packet in listOf(Aap.SET_FEATURES, Aap.REQUEST_NOTIFICATIONS, Aap.REQUEST_PROXIMITY_KEYS)) write(packet)
-                    launch { for (command in outgoing) write(command) }
+                    launch { for (command in outgoing) write(command, queued = true) }
                     // Заряд и ухо так и не пришли — подписываемся ещё раз.
                     repeat(NOTIFICATION_RETRIES) {
                         if (withTimeoutOrNull(STATE_WAIT_MS) { stateReceived.await() } != null) return@launch

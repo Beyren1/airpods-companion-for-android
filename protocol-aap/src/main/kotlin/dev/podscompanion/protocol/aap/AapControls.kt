@@ -238,7 +238,7 @@ fun AapDeviceState.toggle(toggle: AapToggle): Boolean? = controls[toggle.id]?.fi
 val AapDeviceState.micMode: MicMode? get() = controls[ControlId.MIC_MODE]?.firstOrNull()?.let(MicMode::of)
 
 val AapDeviceState.pressAndHold: PressAndHold?
-    get() = controls[ControlId.PRESS_AND_HOLD]?.let { PressAndHold(PressAction.of(it[0]), PressAction.of(it.getOrElse(1) { 0 })) }
+    get() = controls[ControlId.PRESS_AND_HOLD]?.takeIf { it.isNotEmpty() }?.let { PressAndHold(PressAction.of(it[0]), PressAction.of(it.getOrElse(1) { 0 })) }
 
 val AapDeviceState.modeCycle: Set<ListeningMode>?
     get() = controls[ControlId.LISTENING_MODE_CYCLE]?.firstOrNull()?.let(::modeCycleOf)

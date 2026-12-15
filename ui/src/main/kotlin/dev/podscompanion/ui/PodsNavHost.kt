@@ -46,14 +46,17 @@ fun PodsNavHost() {
             val statsViewModel: StatsViewModel = hiltViewModel()
             val nowPlaying by musicViewModel.nowPlaying.collectAsStateWithLifecycle()
             val state by viewModel.state.collectAsStateWithLifecycle()
+            val pcTransfer by viewModel.pcTransfer.collectAsStateWithLifecycle()
             val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
             val settings by viewModel.settings.collectAsStateWithLifecycle()
             val aapSessions by viewModel.aapSessions.collectAsStateWithLifecycle()
+            val takeOver by viewModel.takeOverState.collectAsStateWithLifecycle()
+            val linkedPc by viewModel.linkedPc.collectAsStateWithLifecycle()
             val nav = rememberNavController()
 
             val nearby = (state as? BatteryUiState.Found)?.nearby
             val main = nearby?.primary
-            val session = if (main?.connected == true) aapSessions.forModel(main.model) else null
+            val session = aapSessions.forStatus(main)
 
             NavHost(nav, startDestination = Routes.HOME) {
                 composable(Routes.HOME) {
@@ -63,10 +66,15 @@ fun PodsNavHost() {
                                 state, refreshing, viewModel::refresh,
                                 aapSessions = aapSessions,
                                 onAapCheck = viewModel::checkAap,
+                                pcTransfer = pcTransfer,
+                                onReleaseForPc = viewModel::releaseForPc,
                                 onCommand = viewModel::send,
                                 onOpenHeadphoneSettings = { nav.navigate(Routes.HEADPHONES) },
                                 nowPlaying = nowPlaying,
                                 onMediaButton = musicViewModel::onButton,
+                                takeOver = takeOver,
+                                onTakeOver = viewModel::takeOver,
+                                linkedPc = linkedPc,
                             )
                         },
                         music = { MusicSettingsScreen(musicViewModel) },

@@ -19,13 +19,15 @@ import dev.podscompanion.protocol.advertising.ProximityCrypto
 import dev.podscompanion.protocol.util.Hex
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.launch
 
 @Singleton
@@ -54,7 +56,14 @@ class PodsRepository @Inject constructor(
      * channelFlow позволяет слить в один поток три источника: пакеты, смену подключённых
      * устройств и таймер, который выкидывает пропавшие наушники.
      */
-    fun observeNearby(intensity: ScanIntensity): Flow<NearbyPods> = channelFlow {
+    private val scans = SharedScan(CoroutineScope(SupervisorJob() + worker), ::collectNearby)
+
+    fun observeNearby(intensity: ScanIntensity): Flow<NearbyPods> = scans.observe(intensity)
+
+    fun refreshScan() = scans.refresh()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun collectNearby(modes: Flow<ScanIntensity>): Flow<NearbyPods> = channelFlow {
         val tracker = NearbyPodsTracker(knownPairs = knownPairs)
         var connectedNames: List<String>? = null
         var connectedBatteries = emptyList<Int>()
@@ -74,22 +83,35 @@ class PodsRepository @Inject constructor(
         fun now() = SystemClock.elapsedRealtime()
         var aapSessions = AapSessions()
         var aapSide: AapOverlay.Side? = null
+        var sideAddress: String? = null
         suspend fun emit() {
             if (!namesKnown) return
             val nearby = tracker.snapshot(now(), connectedNames, connectedBatteries + aapBatteries, connectedAddresses)
                 .withConnectedFallback(connectedApple, aapSessions, now() - startedAt)
-            val primary = nearby.primary
-            val session = aapSessions.forModel(primary?.model)
+            val status = nearby.primary
+            if (status == null || !status.connected || !status.advertised) {
+                aapSide = null
+                send(nearby)
+                return
+            }
+            val address = status.owner ?: connectedApple.singleOrNull { device ->
+                status.model in ConnectedNameMatcher.modelsForName(device.name)
+            }?.device?.address
+            if (sideAddress != address) {
+                sideAddress = address
+                aapSide = null
+            }
+            val primary = status.copy(audioAddress = address)
+            val session = aapSessions.sessions.firstOrNull { it.address == address }
             // Прямое подключение есть только к подключённым наушникам: накладываем его только на них.
             send(
-                if (session is AapSessionState.Connected && primary != null && primary.connected && primary.advertised) {
+                if (session is AapSessionState.Connected) {
                     val side = AapOverlay.resolveSide(primary, session.device, aapSide)
                     aapSide = side
                     nearby.copy(primary = AapOverlay.apply(primary, session.device, side.primaryIsLeftNow(session.device)))
                 } else {
-                    // Карточка без рекламы уже собрана с данными AAP (см. withConnectedFallback).
                     aapSide = null
-                    nearby
+                    nearby.copy(primary = primary)
                 },
             )
         }
@@ -128,7 +150,9 @@ class PodsRepository @Inject constructor(
             }
         }
         // Наушники подключены, а пакетов нет: пусть сканер попробует другой фильтр.
-        scanner.scan(intensity, relaxFilter = { connectedApple.isNotEmpty() }).collect { event ->
+        modes.flatMapLatest { mode ->
+            scanner.scan(mode, relaxFilter = { connectedApple.isNotEmpty() })
+        }.collect { event ->
             if (owners.size > MAX_OWNER_CACHE) owners.clear()
             val owner = if (owners.containsKey(event.address)) {
                 owners[event.address]
@@ -141,7 +165,7 @@ class PodsRepository @Inject constructor(
             tracker.onPacket(event.address, event.fingerprint(owner), status, event.elapsedRealtimeMs)
             emit()
         }
-    }.distinctUntilChanged().flowOn(worker)
+    }.distinctUntilChanged()
 
     /**
      * Наушники подключены и играют, а их рекламы нет (так бывает на Samsung): без этого экран
@@ -153,10 +177,15 @@ class PodsRepository @Inject constructor(
         sessions: AapSessions,
         scanningForMs: Long,
     ): NearbyPods {
-        if (primary != null || scanningForMs < FALLBACK_AFTER_MS) return this
+        if (primary != null) return this
         val device = connected.firstOrNull() ?: return this
         val session = sessions.sessions.firstOrNull { it.address == device.device.address } as? AapSessionState.Connected
-        return copy(primary = ConnectedFallback.status(device.name, device.batteryPercent, session?.device, SystemClock.elapsedRealtime()))
+        // Если AAP уже передал заряд или положение, ждать рекламу шесть секунд незачем.
+        val state = session?.device
+        if (scanningForMs < FALLBACK_AFTER_MS && state?.earKnown != true &&
+            state?.single == null && state?.left == null && state?.right == null) return this
+        val status = ConnectedFallback.status(device.name, device.batteryPercent, session?.device, SystemClock.elapsedRealtime())
+        return copy(primary = status.copy(audioAddress = device.device.address))
     }
 
     private fun AdvertisementEvent.fingerprint(owner: String?): PairFingerprint {
@@ -176,7 +205,7 @@ class PodsRepository @Inject constructor(
      * Только для наушников-вкладышей: у Max раскладку расшифрованных байт ещё не проверяли.
      */
     private fun AdvertisementEvent.toStatus(owner: String?, keys: OwnPodsKeys?): PodsStatus {
-        val status = toStatus().copy(owner = owner)
+        val status = baseStatus(owner)
         val stereo = message.model?.capabilities?.contains(Capability.STEREO_BUDS) ?: false
         val exact = keys?.encryptionKey?.takeIf { stereo }?.let { ProximityCrypto.exactBattery(message.raw, it) } ?: return status
         fun PodState.with(percent: Int?, charging: Boolean) =
@@ -195,7 +224,8 @@ class PodsRepository @Inject constructor(
         )
     }
 
-    private fun AdvertisementEvent.toStatus() = PodsStatus(
+    private fun AdvertisementEvent.baseStatus(owner: String?) = PodsStatus(
+        owner = owner,
         model = message.model,
         modelId = message.modelId,
         left = message.left,

@@ -7,6 +7,20 @@ import org.junit.jupiter.api.Test
 class MaxControlsTest {
 
     @Test
+    fun `кнопка Max переключает ровно два режима без выключения и адаптивного режима`() {
+        val pair = setOf(ListeningMode.NOISE_CANCELLATION, ListeningMode.TRANSPARENCY)
+        val bytes = AapCommand.SetModeCycle(pair).bytes
+        assertThat(Hex.encode(bytes)).isEqualTo("04 00 04 00 09 00 1A 06 00 00 00")
+        assertThat(AapDeviceState().apply(AapParser.parse(bytes)!!).modeCycle).isEqualTo(pair)
+    }
+
+    @Test
+    fun `пустая настройка зажатия не ломает экран`() {
+        val state = AapDeviceState(controls = mapOf(ControlId.PRESS_AND_HOLD to emptyList()))
+        assertThat(state.pressAndHold).isNull()
+    }
+
+    @Test
     fun `команда Digital Crown и её разбор обратно`() {
         val bytes = AapCommand.SetCrownDirection(CrownDirection.FRONT_TO_BACK).bytes
         assertThat(Hex.encode(bytes)).isEqualTo("04 00 04 00 09 00 1C 02 00 00 00")

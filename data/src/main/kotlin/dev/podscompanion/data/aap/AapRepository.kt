@@ -13,6 +13,7 @@ import dev.podscompanion.protocol.aap.AapDeviceState
 import dev.podscompanion.protocol.aap.AapEvent
 import dev.podscompanion.protocol.aap.AapParser
 import dev.podscompanion.protocol.aap.AapStreams
+import dev.podscompanion.protocol.aap.ListeningMode
 import dev.podscompanion.protocol.aap.ModeRequest
 import dev.podscompanion.protocol.aap.Opcode
 import dev.podscompanion.protocol.aap.ControlId
@@ -58,7 +59,7 @@ data class HeadSample(val address: String, val timeMs: Long, val motion: AapEven
 @OptIn(ExperimentalCoroutinesApi::class)
 @Singleton
 class AapRepository @Inject constructor(
-    connectedAudio: ConnectedAudioDevices,
+    private val connectedAudio: ConnectedAudioDevices,
     private val client: AapClient,
     private val log: AapLog,
     private val keyStore: ProximityKeyStore,
@@ -74,9 +75,12 @@ class AapRepository @Inject constructor(
         /** Буфер на 16 команд: несколько настроек подряд не затирают друг друга; лишние — самые старые — выбрасываются. */
         val commands = Channel<ByteArray>(16, BufferOverflow.DROP_OLDEST)
         val mode = ModeRequest()
+        val reported = MutableStateFlow<ListeningMode?>(null)
         /** Разбудить таймер повторов: появился запрос режима. */
         val wake = Channel<Unit>(Channel.CONFLATED)
     }
+
+    fun reportedMode(address: String): StateFlow<ListeningMode?> = link(address).reported
 
     private val links = ConcurrentHashMap<String, Link>()
 
@@ -92,7 +96,7 @@ class AapRepository @Inject constructor(
         // Заряд по HFP меняется часто, а переподключаться из-за этого не нужно: сравниваем набор адресов.
         .distinctUntilChanged { a, b -> a?.map { it.device.address }?.toSet() == b?.map { it.device.address }?.toSet() }
         .let(::sessionsFor)
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), AapSessions())
+        .stateIn(scope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), AapSessions())
 
     private fun sessionsFor(targets: Flow<List<ConnectedAudioDevice>?>): Flow<AapSessions> = channelFlow {
         val jobs = HashMap<String, Job>()
@@ -109,6 +113,10 @@ class AapRepository @Inject constructor(
             val addresses = list?.map { it.device.address }
             (jobs.keys - addresses.orEmpty().toSet()).forEach { gone ->
                 jobs.remove(gone)?.cancel()
+                links[gone]?.reported?.value = null
+                announcedStreams.remove(gone)
+                motionLogBudget.remove(gone)
+                streamLogCounts.remove(gone)
                 byAddress.update { it - gone }
             }
             list?.forEach { target ->
@@ -140,11 +148,15 @@ class AapRepository @Inject constructor(
      * Режим шумоподавления сразу показывается на экране и повторяется, пока наушники его не подтвердят
      * (см. [ModeRequest]); остальные настройки обновятся ответным уведомлением наушников.
      */
-    fun send(address: String, command: AapCommand) {
+    fun send(address: String, command: AapCommand, automatic: Boolean = false) {
         val session = state.value.sessions.firstOrNull { it.address == address } ?: return
         val link = link(address)
         if (command is AapCommand.SetListeningMode) {
-            link.mode.request(command.mode, SystemClock.elapsedRealtime())
+            if (automatic && session !is AapSessionState.Connected) return
+            if (!link.mode.request(command.mode, SystemClock.elapsedRealtime(), automatic)) {
+                log.add("${session.deviceName}: сохраняю ручной выбор режима")
+                return
+            }
             link.wake.trySend(Unit)
         }
         log.add("${session.deviceName}: ${command.label}")
@@ -222,6 +234,7 @@ class AapRepository @Inject constructor(
             attempt++
             send(AapSessionState.Connecting(target.name, address, attempt))
             log.add("${target.name}: подключение, попытка $attempt")
+            link.reported.value = null
             var device = AapDeviceState()
             var connected = false
             var method = "?"
@@ -237,7 +250,11 @@ class AapRepository @Inject constructor(
                 send(AapSessionState.Connected(target.name, address, method, next))
             }
             val failure = try {
-                merge(client.connect(target.device, commands).map { Step.Io(it) }, modeTicks(link)).collect { step ->
+                val connection = client.connect(target.device, commands) { packet ->
+                    val change = AapParser.parse(packet) as? AapEvent.ListeningModeChanged
+                    change == null || link.mode.allowWrite(change.mode, SystemClock.elapsedRealtime())
+                }
+                merge(connection.map { Step.Io(it) }, modeTicks(link)).collect { step ->
                     val io = (step as? Step.Io)?.io
                     if (io == null) {
                         // Пока соединение устанавливается, команда и так ждёт в очереди: повторы не тратим.
@@ -265,8 +282,10 @@ class AapRepository @Inject constructor(
                             // Настройку показываем сразу после отправки, не дожидаясь ответа:
                             // некоторые наушники подтверждают её только через несколько секунд.
                             val event = AapParser.parse(io.data)
-                            if (event.isSetting()) {
-                                device = device.apply(event!!)
+                            // Выбранный режим уже отображает ModeRequest.shown. Отправка не
+                            // подтверждает режим и не должна заменять последний ответ наушников.
+                            if (event is AapEvent.ControlChanged || event is AapEvent.ConversationalAwarenessChanged) {
+                                device = device.apply(event)
                                 publish()
                             }
                         }
@@ -312,7 +331,13 @@ class AapRepository @Inject constructor(
                             }
                             if (event is AapEvent.DeviceInfo) log.add("${target.name}: ${event.label()}")
                             else log.add("← ${Hex.encode(io.data)}" + (event?.let { " · ${it.label()}" } ?: ""))
-                            if (event is AapEvent.ListeningModeChanged) link.mode.onReported(event.mode)
+                            if (event is AapEvent.ListeningModeChanged) {
+                                if (event.mode == ListeningMode.UNKNOWN) return@collect
+                                link.reported.value = event.mode
+                                if (link.mode.onReported(event.mode, SystemClock.elapsedRealtime())) {
+                                    log.add("${target.name}: приоритет наушников, ${event.mode}")
+                                }
+                            }
                             if (event != null) device = device.apply(event)
                             publish()
                         }
@@ -332,15 +357,23 @@ class AapRepository @Inject constructor(
             val reason = if (blocked) FailureReason.SOCKET_BLOCKED else FailureReason.CONNECTION_FAILED
             val details = (failure?.cause ?: failure)?.let { "${it::class.simpleName}: ${it.message}" } ?: "соединение закрыто"
             log.add("${target.name}: ошибка: $details")
-            // Оборвалось рабочее соединение — сразу пробуем снова: обычно наушники просто на миг пропали.
+            // Оборвалось рабочее соединение — скоро пробуем снова: обычно наушники просто на миг пропали.
+            // Но не сразу: так же рвётся соединение, когда наушники забрал ПК или другое устройство,
+            // и наше переподключение в эту секунду перетягивало их обратно на телефон.
             val delayMs = if (connected) RECONNECT_AFTER_DROP_MS else BACKOFF_SEC[(attempt - 1).coerceIn(0, BACKOFF_SEC.lastIndex)] * 1_000L
             send(AapSessionState.Failed(target.name, address, reason, details, ((delayMs + 999) / 1_000).toInt()))
             withTimeoutOrNull(delayMs) { retryRequests.first() }
+            if (connected && !stillConnected(address)) {
+                log.add("${target.name}: звук ушёл с телефона — не переподключаюсь")
+                // Сессию отменит список подключённых; если наушники вернутся, продолжим отсюда.
+                connectedAudio.devices().first { list -> list?.any { it.device.address == address } == true }
+            }
         }
     }
 
-    private fun AapEvent?.isSetting(): Boolean =
-        this is AapEvent.ControlChanged || this is AapEvent.ListeningModeChanged || this is AapEvent.ConversationalAwarenessChanged
+    /** Подключены ли наушники к телефону для звука прямо сейчас (системный список, не наш кэш). */
+    private suspend fun stillConnected(address: String): Boolean =
+        connectedAudio.devices().first()?.any { it.device.address == address } ?: true
 
     private fun AapEvent.label(): String = when (this) {
         is AapEvent.Battery -> "заряд " + components.joinToString { "${it.component}=${it.percent}%" + if (it.charging) "⚡" else "" }
@@ -349,7 +382,7 @@ class AapRepository @Inject constructor(
         is AapEvent.ConversationalAwarenessChanged -> "адаптация к разговору ${if (enabled) "вкл" else "выкл"}"
         is AapEvent.HeadMotion -> "датчики головы"
         is AapEvent.ProximityKeys -> "ключи рекламы получены" + if (encryptionKey == null) " (без ключа шифрования)" else ""
-        is AapEvent.ControlChanged -> "${ControlId.name(id)} = " + value.joinToString(" ") { "%02X".format(it) }
+        is AapEvent.ControlChanged -> "${ControlId.name(id)} = " + Hex.encode(ByteArray(value.size) { value[it].toByte() })
         // Серийные номера в журнал не пишем: его показывают на скриншотах.
         is AapEvent.DeviceInfo -> "паспорт: ${info.modelNumber ?: "?"}, прошивка ${info.firmware ?: "?"}"
         is AapEvent.Unknown -> "неизвестный 0x%04X".format(opcode)
@@ -357,7 +390,7 @@ class AapRepository @Inject constructor(
 
     private companion object {
         const val MODE_TICK_MS = 200L
-        const val RECONNECT_AFTER_DROP_MS = 300L
+        const val RECONNECT_AFTER_DROP_MS = 2_500L
         val BACKOFF_SEC = intArrayOf(3, 10, 30, 60)
         const val BLOCKED_AFTER_TIMEOUTS = 3
         const val MOTION_LOG_EVERY = 100

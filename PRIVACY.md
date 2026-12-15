@@ -1,9 +1,8 @@
 # Политика конфиденциальности Pods Companion
 
-*Обновлено: 9 октября 2026 г. English version below.*
+*Обновлено: 16 декабря 2026 г. English version below.*
 
-Pods Companion не собирает, не передаёт и не продаёт никаких данных. В приложении нет
-разрешения на доступ к интернету, рекламы, аналитики и сторонних SDK, которые отправляют данные.
+В Android-приложении нет рекламы и аналитики. После привязки по коду оно обменивается данными с ПК по локальной сети. Программа Windows также проверяет наличие обновлений на GitHub. Данные наушников для этой проверки не нужны.
 
 Всё, что приложение хранит (настройки, имена и ключи ваших наушников, статистика использования),
 лежит только в его личной папке на телефоне. Оно удаляется вместе с приложением и не попадает
@@ -19,6 +18,7 @@ Pods Companion не собирает, не передаёт и не продаё
 | Работа в фоне, запуск после включения телефона | Следить за наушниками, пока приложение закрыто: автопауза, виджет, плитка. |
 | Телефон: состояние звонка и ответ на звонок | Только для жестов головой: узнать, что идёт входящий звонок, и ответить или отклонить его кивком. Номера и журнал звонков приложение не читает. Разрешение просится, только если вы включаете жесты. |
 | Поверх других окон | Показать окно с зарядом при открытии кейса. Просится, только если вы включаете это окно. |
+| Локальная сеть и широковещательные пакеты Wi-Fi | Для связи с ПК по UDP 47820 приложения передают имя устройства, временный идентификатор, короткий хэш адреса наушников, состояние подключения и микрофона, заряд, режим и команды. Сообщения PCLINK защищены AES-GCM. Сигнал передачи на телефон PCSW передаётся по Bluetooth и UDP с открытым коротким хэшем, меткой времени, случайным номером и кодом аутентификации. |
 | Доступ к уведомлениям | Только для функций музыки: без него Android не показывает приложению, какой плеер сейчас играет и какой трек. Сами уведомления приложение не читает вообще. Доступ даётся вручную в настройках Android, только если вы включаете эти функции. |
 
 Статистика (время в ушах, музыка, звонки) считается на телефоне и хранит только длительности
@@ -32,10 +32,13 @@ Pods Companion не собирает, не передаёт и не продаё
 
 # Pods Companion privacy policy
 
-*Updated October 9, 2026.*
+*Updated December 16, 2026.*
 
-Pods Companion does not collect, transmit or sell any data. The app has no internet permission,
-no ads, no analytics and no third-party SDKs that send data anywhere.
+Android has no ads or analytics. Pairing enables two-way local communication on UDP 47820.
+AES-GCM messages carry device names, session IDs, truncated headset address hashes, connection
+and microphone status, battery, listening mode and commands. The separate PCSW handoff signal
+over BLE and UDP includes a visible truncated address hash, timestamp, nonce and authentication tag.
+The pairing code is stored locally in the two apps’ settings. Windows checks GitHub for updates.
 
 Everything the app stores (settings, your headphones' names and keys, usage statistics) stays in the
 app's private storage on your phone. It is removed with the app and excluded from Android cloud backup.

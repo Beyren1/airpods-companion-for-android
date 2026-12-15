@@ -59,7 +59,7 @@ class ConnectedAudioDevices @Inject constructor(
      * Без подписчиков источник засыпает через 5 с; новый подписчик сразу получает последний список.
      */
     private val shared: Flow<List<ConnectedAudioDevice>?> by lazy {
-        observe().shareIn(scope, SharingStarted.WhileSubscribed(5_000), replay = 1)
+        observe().shareIn(scope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), replay = 1)
     }
 
     fun devices(): Flow<List<ConnectedAudioDevice>?> = shared

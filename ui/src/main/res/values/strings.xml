@@ -18,7 +18,7 @@
     <string name="bg_title">Background mode</string>
     <string name="bg_description">Works even when the app is closed. Android will ask to allow notifications and connecting to nearby devices: the latter lets the app notice right away when headphones connect.</string>
     <string name="autopause_title">Auto-pause</string>
-    <string name="autopause_description">Pauses when you take out an earbud or remove the Max, and resumes when you put it back. Works in background mode.</string>
+    <string name="autopause_description">Pauses when you remove an earbud or your Max. Resumes if you put them back within 3 minutes and audio is routed to the same headphones. Requires background mode.</string>
     <string name="case_popup_title">Pop-up when opening the case</string>
     <string name="case_popup_description">The first time you open the headphones’ case near the phone, a battery card appears at the bottom. Turn this off and on to show it again. Requires the “Display over other apps” permission.</string>
     <string name="case_popup_done">Done</string>
@@ -168,6 +168,8 @@
     <string name="info_direct_blocked">Android on this phone does not allow it</string>
     <string name="info_direct_unknown">Not checked yet: connect your headphones</string>
     <string name="setting_noise_button">Noise control button</string>
+    <string name="noise_cycle_pair">Use only Noise Cancellation and Transparency</string>
+    <string name="noise_cycle_requested">Mode cycle change requested</string>
     <string name="setting_noise_button_cycle">Modes on button press</string>
     <string name="setting_crown">Digital Crown</string>
     <string name="setting_crown_hint">Which way to turn it for louder</string>
@@ -201,9 +203,11 @@
     <string name="music_card_description">Cover, title and play controls on the home screen and in the case-open card.</string>
     <string name="music_needs_background">The features below work in background mode: turn it on in the app settings.</string>
     <string name="music_autolaunch_title">Start player on connect</string>
-    <string name="music_autolaunch_description">When your AirPods connect, music starts in the chosen player. If the player cannot start in the background, the app opens it (needs “Display over other apps”) or shows a notification.</string>
+    <string name="music_autolaunch_description">Starts the selected player only if the connected headphones are worn and selected for audio.</string>
     <string name="music_player_title">Player</string>
     <string name="music_player_none">Not chosen</string>
+    <string name="music_switch_title">Switch to phone automatically</string>
+    <string name="music_switch_description">When you start playing on the phone and the headphones you are wearing are connected to another device (for example, a PC), the phone takes them. The PC app does the same in the other direction.</string>
     <string name="music_resume_title">Smart resume</string>
     <string name="music_resume_description">If you took the headphones off for more than 2 minutes, the track goes back 5 seconds when you put them on. Works with auto-pause.</string>
     <string name="music_modes_section">Noise control per app</string>
@@ -233,6 +237,12 @@
     <string name="stats_clear_title">Reset statistics?</string>
     <string name="stats_clear_text">Time for all headphones will be deleted.</string>
     <string name="stats_clear_confirm">Reset</string>
+    <string name="pc_link_online">PC %1$s is linked</string>
+    <string name="pc_link_unrestricted">Allow background work so the PC button always reaches the phone</string>
+    <string name="pc_link_has_pods">Headphones are on PC %1$s</string>
+    <string name="take_over">Connect to phone</string>
+    <string name="take_over_working">Connecting…</string>
+    <string name="take_over_failed">Couldn’t connect automatically. Pick the headphones in the window that opened.</string>
     <string name="section_off_head">When headphones are off</string>
     <string name="media_to_phone_title">Music and video to the phone when headphones are off</string>
     <string name="media_to_phone_hint">Took the headphones off (AirPods Max off your head, or no AirPods in your ears) — sound moves to the phone speaker after a second and a half; put them back on — it returns to the headphones. Most players pause when sound leaves the headphones: press play to keep listening on the phone.</string>
@@ -252,4 +262,15 @@
     <string name="done">Done</string>
     <string name="shade_notif_title">Notification in the shade</string>
     <string name="shade_notif_description">Android requires a notification while the app works in the background. It is already minimised, with no icon in the status bar. To remove it completely, turn it off on the screen that opens: background mode keeps working.</string>
+
+    <string name="pc_release">Disconnect from phone for PC</string>
+    <string name="pc_busy">Disconnecting…</string>
+    <string name="pc_ready">Now connect on your PC</string>
+    <string name="pc_manual">Open Bluetooth settings to disconnect</string>
+    <string name="link_code">PC link code</string>
+    <string name="link_hint">Enter the 16 characters shown in Pods Companion on your PC. Enable background mode.</string>
+    <string name="link_saved">Code saved. Tap to replace or remove.</string>
+    <string name="link_remove">Remove code</string>
+    <string name="pc_give">Transfer to PC</string>
+    <string name="pc_connected">Headphones connected to PC</string>
 </resources>
