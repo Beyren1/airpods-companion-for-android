@@ -23,6 +23,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MusicNote
@@ -197,6 +198,55 @@ fun MusicSettingsScreen(viewModel: MusicViewModel, onBack: (() -> Unit)? = null)
                                 ?: stringResource(R.string.music_player_none),
                         )
                     }
+                }
+            }
+
+            SettingsGroup {
+                row {
+                    var editing by remember { mutableStateOf(false) }
+                    NavRow(
+                        stringResource(R.string.link_code), { editing = true },
+                        icon = Icons.Filled.Devices,
+                        description = stringResource(if (settings.pcCode.isEmpty()) R.string.link_hint else R.string.link_saved),
+                    )
+                    if (editing) {
+                        var input by remember { mutableStateOf("") }
+                        AlertDialog(
+                            onDismissRequest = { editing = false },
+                            title = { Text(stringResource(R.string.link_code)) },
+                            text = {
+                                androidx.compose.material3.OutlinedTextField(
+                                    value = input,
+                                    onValueChange = { raw -> input = raw.uppercase().filter { it in "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" }.take(16) },
+                                    singleLine = true,
+                                    supportingText = { Text(stringResource(R.string.link_hint)) },
+                                )
+                            },
+                            confirmButton = {
+                                TextButton(enabled = input.length == 16, onClick = {
+                                    viewModel.setPcCode(input)
+                                    editing = false
+                                }) { Text(stringResource(android.R.string.ok)) }
+                            },
+                            dismissButton = {
+                                if (settings.pcCode.isNotEmpty()) TextButton(onClick = {
+                                    viewModel.setPcCode("")
+                                    editing = false
+                                }) { Text(stringResource(R.string.link_remove)) }
+                                TextButton(onClick = { editing = false }) { Text(stringResource(android.R.string.cancel)) }
+                            },
+                        )
+                    }
+                }
+                row {
+                    // Доступ к уведомлениям не нужен: начало звука система сообщает и так.
+                    SwitchRow(
+                        stringResource(R.string.music_switch_title), settings.autoSwitch,
+                        viewModel::setAutoSwitch,
+                        icon = Icons.Filled.Devices,
+                        description = stringResource(R.string.music_switch_description),
+                        enabled = settings.backgroundEnabled,
+                    )
                 }
             }
 

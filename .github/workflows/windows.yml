@@ -1,4 +1,5 @@
-name: Windows Bluetooth
+name: Windows CI
+
 on:
   pull_request:
     paths: ['windows/**', '.github/workflows/windows.yml']
@@ -10,17 +11,40 @@ permissions:
   contents: read
 
 jobs:
-  connect:
+  build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build and test the device selector
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Test standalone Bluetooth shortcuts
         run: windows\build.cmd
         shell: cmd
+      - name: Unit tests
+        run: dotnet test windows/tests/PodsCompanion.Core.Tests
+      - name: Version
+        id: version
+        shell: bash
+        run: echo "value=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' windows/src/PodsCompanion.App/PodsCompanion.App.csproj)" >> "$GITHUB_OUTPUT"
+      # Один exe со всем нужным внутри: ставить .NET на ПК не нужно.
+      - name: Build app
+        run: >
+          dotnet publish windows/src/PodsCompanion.App -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true -o windows/out
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /DAppVersion=${{ steps.version.outputs.value }} windows/installer/PodsCompanion.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
-          name: ConnectAirPods-win-x64
+          name: PodsCompanion-windows
           path: |
-            windows/ConnectAirPods.exe
-            windows/ConnectAirPodsMax.exe
-          if-no-files-found: error
+            windows/out/PodsCompanion.exe
+            windows/out/PodsCompanion-Setup.exe
