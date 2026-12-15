@@ -1,0 +1,24 @@
+name: Windows Bluetooth
+on:
+  pull_request:
+    paths: ['windows/**', '.github/workflows/windows.yml']
+  push:
+    branches: [main]
+    paths: ['windows/**', '.github/workflows/windows.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  connect:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test the device selector
+        run: windows\build.cmd
+        shell: cmd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ConnectAirPods-win-x64
+          path: windows/ConnectAirPods.exe
+          if-no-files-found: error
