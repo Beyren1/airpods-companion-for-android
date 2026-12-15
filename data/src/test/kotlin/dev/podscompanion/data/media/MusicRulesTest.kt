@@ -47,4 +47,17 @@ class MusicRulesTest {
         assertThat(AppModeRulesCodec.decode(AppModeRulesCodec.encode(rules))).isEqualTo(rules)
         assertThat(AppModeRulesCodec.decode(setOf("broken", "=OFF", "a=WHAT", "b=UNKNOWN"))).isEmpty()
     }
+
+    @Test
+    fun changesOnlyTheRuleForTheCurrentApp() {
+        val switcher = AppModeSwitcher()
+        val rules = mapOf("player" to ListeningMode.TRANSPARENCY)
+        assertThat(switcher.onPlaying("player", emptyMap())).isNull()
+        assertThat(switcher.onPlaying("player", rules)).isEqualTo(ListeningMode.TRANSPARENCY)
+        assertThat(switcher.onPlaying("player", rules + ("other" to ListeningMode.OFF))).isNull()
+        val updated = mapOf("player" to ListeningMode.NOISE_CANCELLATION)
+        assertThat(switcher.onPlaying("player", updated)).isEqualTo(ListeningMode.NOISE_CANCELLATION)
+        assertThat(switcher.onPlaying("player", emptyMap())).isNull()
+        assertThat(switcher.onPlaying("player", updated)).isEqualTo(ListeningMode.NOISE_CANCELLATION)
+    }
 }

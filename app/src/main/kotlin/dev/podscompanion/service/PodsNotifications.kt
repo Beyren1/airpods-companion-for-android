@@ -58,6 +58,7 @@ internal class PodsNotifications(private val context: Context) {
 
     /** Что сейчас в шторке: новое уведомление шлём, только если текст изменился. */
     private var shown: Pair<String, String>? = null
+    private var previous: PodsStatus? = null
 
     /**
      * Статус приходит с каждым рекламным пакетом (несколько раз в секунду), а меняется в нём обычно
@@ -65,6 +66,12 @@ internal class PodsNotifications(private val context: Context) {
      * поэтому без проверки шторка обновлялась впустую и могла не показать настоящее изменение.
      */
     fun update(status: PodsStatus?) {
+        val old = previous
+        if (old != null && status != null && old.model == status.model &&
+            old.left == status.left && old.right == status.right && old.primary == status.primary &&
+            old.caseBattery == status.caseBattery && old.caseCharging == status.caseCharging &&
+            old.caseBatteryRemembered == status.caseBatteryRemembered) return
+        previous = status
         val content = title(status) to text(status)
         if (content == shown) return
         shown = content

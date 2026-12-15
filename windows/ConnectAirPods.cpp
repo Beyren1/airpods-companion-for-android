@@ -23,56 +23,60 @@ static wstring lower(wstring value) {
     return value;
 }
 
-static wstring property(IMMDevice* device, REFPROPERTYKEY key) {
+static wstring endpointName(IMMDevice* device) {
     ComPtr<IPropertyStore> store;
     if (FAILED(device->OpenPropertyStore(STGM_READ, &store))) return {};
-    PROPVARIANT value{};
-    wstring text;
-    if (SUCCEEDED(store->GetValue(key, &value)) && value.vt == VT_LPWSTR && value.pwszVal)
-        text = value.pwszVal;
-    PropVariantClear(&value);
-    return text;
+    for (const auto& key : {PKEY_Device_FriendlyName, PKEY_DeviceInterface_FriendlyName}) {
+        PROPVARIANT value{};
+        wstring text;
+        if (SUCCEEDED(store->GetValue(key, &value)) && value.vt == VT_LPWSTR && value.pwszVal)
+            text = value.pwszVal;
+        PropVariantClear(&value);
+        if (!text.empty()) return text;
+    }
+    return {};
 }
 
 struct Target {
     wstring name;
     ComPtr<IMMDevice> endpoint;
-    ComPtr<IMMDevice> filter;
+    wstring filterId;
 };
 
-static std::vector<Target> findStereoDevices(IMMDeviceEnumerator* enumerator) {
+static std::vector<Target> findStereoDevices(IMMDeviceEnumerator* enumerator, const wstring& query) {
     std::vector<Target> devices;
     ComPtr<IMMDeviceCollection> endpoints;
     UINT count = 0;
     if (FAILED(enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE | DEVICE_STATE_UNPLUGGED,
                                               &endpoints)) || FAILED(endpoints->GetCount(&count))) return {};
+    const auto needle = lower(query);
     for (UINT i = 0; i < count; ++i) {
-        ComPtr<IMMDevice> endpoint, filter;
+        ComPtr<IMMDevice> endpoint;
+        if (FAILED(endpoints->Item(i, &endpoint))) continue;
+        const auto name = endpointName(endpoint.Get());
+        // Only inspect the topology for matching names. Never activate an unrelated device.
+        if (name.empty() || (!needle.empty() && lower(name).find(needle) == wstring::npos)) continue;
         ComPtr<IDeviceTopology> topology;
         ComPtr<IConnector> connector;
         LPWSTR rawId = nullptr;
-        if (FAILED(endpoints->Item(i, &endpoint)) ||
-            FAILED(endpoint->Activate(__uuidof(IDeviceTopology), CLSCTX_ALL, nullptr,
+        if (FAILED(endpoint->Activate(__uuidof(IDeviceTopology), CLSCTX_ALL, nullptr,
                                       reinterpret_cast<void**>(topology.GetAddressOf()))) ||
             FAILED(topology->GetConnector(0, &connector)) ||
             FAILED(connector->GetDeviceIdConnectedTo(&rawId)) || !rawId) continue;
         const wstring id(rawId);
         CoTaskMemFree(rawId);
         // Classic Bluetooth playback. Exclude the separate hands-free call path.
-        if (lower(id).find(L"bthenum") == wstring::npos ||
-            FAILED(enumerator->GetDevice(id.c_str(), &filter))) continue;
-        auto name = property(endpoint.Get(), PKEY_Device_FriendlyName);
-        if (name.empty()) name = property(endpoint.Get(), PKEY_DeviceInterface_FriendlyName);
-        if (!name.empty()) devices.push_back({name, endpoint, filter});
+        if (lower(id).find(L"bthenum") != wstring::npos) devices.push_back({name, endpoint, id});
     }
     return devices;
 }
 
 static int choose(const std::vector<Target>& devices, const wstring& query) {
     if (query.empty()) return -1;
+    const auto needle = lower(query);
     int match = -1;
     for (size_t i = 0; i < devices.size(); ++i) {
-        if (lower(devices[i].name).find(lower(query)) == wstring::npos) continue;
+        if (lower(devices[i].name).find(needle) == wstring::npos) continue;
         if (match >= 0) return -1; // Never guess between pairs.
         match = static_cast<int>(i);
     }
@@ -94,7 +98,8 @@ static int connectAudio(const wstring& query) {
     if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
                                 IID_PPV_ARGS(&enumerator))))
         return message(L"Служба звука Windows недоступна.", 1);
-    const auto devices = findStereoDevices(enumerator.Get());
+    auto devices = findStereoDevices(enumerator.Get(), query == L"--list" ? L"" : query);
+    if (devices.empty() && !query.empty() && query != L"--list") devices = findStereoDevices(enumerator.Get(), L"");
     const int index = choose(devices, query);
     if (query == L"--list" || index < 0) {
         wstring names;
@@ -106,13 +111,15 @@ static int connectAudio(const wstring& query) {
     }
     auto& target = devices[index];
     if (active(target.endpoint.Get())) return 0;
+    ComPtr<IMMDevice> filter;
     ComPtr<IKsControl> control;
     KSPROPERTY request{};
     request.Set = KSPROPSETID_BtAudio;
     request.Id = KSPROPERTY_ONESHOT_RECONNECT;
     request.Flags = KSPROPERTY_TYPE_GET;
     ULONG returned = 0;
-    if (FAILED(target.filter->Activate(__uuidof(IKsControl), CLSCTX_ALL, nullptr,
+    if (FAILED(enumerator->GetDevice(target.filterId.c_str(), &filter)) ||
+        FAILED(filter->Activate(__uuidof(IKsControl), CLSCTX_ALL, nullptr,
                                        reinterpret_cast<void**>(control.GetAddressOf()))) ||
         FAILED(control->KsProperty(&request, sizeof(request), nullptr, 0, &returned)))
         return message(L"Драйвер отклонил запрос. Выберите наушники в параметрах Bluetooth Windows.", 3);
@@ -122,6 +129,7 @@ static int connectAudio(const wstring& query) {
         if (active(target.endpoint.Get())) return 0;
         Sleep(100);
     } while (GetTickCount64() - start < 8000);
+    if (active(target.endpoint.Get())) return 0;
     return message(L"Windows пока не подтвердила подключение. Освободите наушники на телефоне и повторите.", 4);
 }
 

@@ -27,6 +27,26 @@ data class NearbyPods(
     }
 }
 
+/** Экрану не нужны изменения RSSI и дампов. Возраст приблизительного заряда обновляем раз в секунду. */
+fun NearbyPods.sameDisplayAs(other: NearbyPods): Boolean {
+    val a = primary
+    val b = other.primary
+    if (a == null || b == null) {
+        if (a !== b) return false
+    } else {
+        if (!a.sameDisplayAs(b)) return false
+        if (!a.exactBattery && a.lastSeenMs / 1000 != b.lastSeenMs / 1000) return false
+    }
+    return others.size == other.others.size && others.indices.all { others[it].sameDisplayAs(other.others[it]) }
+}
+
+private fun PodsStatus.sameDisplayAs(other: PodsStatus): Boolean =
+    modelId == other.modelId && model == other.model && connected == other.connected &&
+        audioAddress == other.audioAddress && owner == other.owner && advertised == other.advertised &&
+        primary == other.primary && left == other.left && right == other.right && caseBattery == other.caseBattery &&
+        caseCharging == other.caseCharging && caseBatteryRemembered == other.caseBatteryRemembered &&
+        exactFromAdvert == other.exactFromAdvert && aap == other.aap && earKnown == other.earKnown
+
 /**
  * Собирает пакеты в устройства и выбирает главное.
  *

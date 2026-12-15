@@ -111,7 +111,7 @@ fun HomeScreen(
     onReleaseForPc: () -> Unit = {},
 ) {
     val main = (state as? BatteryUiState.Found)?.nearby?.primary
-    val session = if (main?.connected == true) aapSessions.forModel(main.model) else null
+    val session = aapSessions.forStatus(main)
 
     Scaffold(
         topBar = {
@@ -459,16 +459,16 @@ private fun StatusChip(text: String?, highlighted: Boolean) {
 /** Под кольцами: точный ли заряд и насколько он свежий. */
 @Composable
 private fun Freshness(status: PodsStatus) {
-    val now by produceState(SystemClock.elapsedRealtime()) {
-        while (true) {
-            delay(1_000)
-            value = SystemClock.elapsedRealtime()
-        }
-    }
-    val seconds = ((now - status.lastSeenMs) / 1000).coerceAtLeast(0)
     val text = if (status.exactBattery) {
         stringResource(R.string.battery_exact)
     } else {
+        val now by produceState(SystemClock.elapsedRealtime()) {
+            while (true) {
+                delay(1_000)
+                value = SystemClock.elapsedRealtime()
+            }
+        }
+        val seconds = ((now - status.lastSeenMs) / 1000).coerceAtLeast(0)
         stringResource(R.string.battery_approx, seconds)
     }
     Text(

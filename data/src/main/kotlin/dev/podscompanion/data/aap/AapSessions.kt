@@ -1,6 +1,7 @@
 package dev.podscompanion.data.aap
 
 import dev.podscompanion.data.ConnectedNameMatcher
+import dev.podscompanion.data.PodsStatus
 import dev.podscompanion.protocol.aap.AapDeviceState
 import dev.podscompanion.protocol.advertising.PodsModel
 
@@ -41,6 +42,13 @@ data class AapSessions(
     val noPermission: Boolean = false,
     val sessions: List<AapSessionState> = emptyList(),
 ) {
+    /** Если адрес известен, не подставляем другую пару с тем же именем. */
+    fun forStatus(status: PodsStatus?): AapSessionState? {
+        if (status == null || !status.connected) return null
+        val address = status.audioAddress ?: status.owner ?: return forModel(status.model)
+        return sessions.firstOrNull { it.address == address }
+    }
+
     /**
      * Сессия для наушников этой модели. Сопоставляем по имени устройства: «AirPods Max» → Max.
      * Если подходят несколько (одни названы просто «AirPods»), берём самое точное имя.

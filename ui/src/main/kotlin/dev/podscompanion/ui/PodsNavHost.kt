@@ -54,7 +54,7 @@ fun PodsNavHost() {
 
             val nearby = (state as? BatteryUiState.Found)?.nearby
             val main = nearby?.primary
-            val session = if (main?.connected == true) aapSessions.forModel(main.model) else null
+            val session = aapSessions.forStatus(main)
 
             NavHost(nav, startDestination = Routes.HOME) {
                 composable(Routes.HOME) {

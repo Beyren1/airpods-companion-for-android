@@ -224,4 +224,25 @@ class NearbyPodsTrackerTest {
         assertThat(nearby.primary?.left?.battery?.percent).isEqualTo(100)
         assertThat(nearby.others).isEmpty()
     }
+
+    @Test
+    fun `экран игнорирует радиошум но не смену уха или пары`() {
+        val current = status(PodsModel.AIRPODS_MAX, -42).copy(exactFromAdvert = true)
+        val before = NearbyPods(current, emptyList())
+        val next = current.copy(lastSeenMs = 2_500, rssi = -67, rawHex = "AA")
+        assertThat(before.sameDisplayAs(NearbyPods(next, emptyList()))).isTrue()
+        assertThat(before.sameDisplayAs(NearbyPods(next.copy(audioAddress = "B"), emptyList()))).isFalse()
+        val off = next.copy(primary = next.primary.copy(inEar = false))
+        assertThat(before.sameDisplayAs(NearbyPods(off, emptyList()))).isFalse()
+        assertThat(before.sameDisplayAs(NearbyPods(next, listOf(current)))).isFalse()
+    }
+
+    @Test
+    fun `свежесть приблизительного заряда обновляется раз в секунду`() {
+        val current = status(PodsModel.AIRPODS_PRO, -40)
+        val before = NearbyPods(current, emptyList())
+        fun after(ms: Long) = NearbyPods(current.copy(lastSeenMs = ms), emptyList())
+        assertThat(before.sameDisplayAs(after(999))).isTrue()
+        assertThat(before.sameDisplayAs(after(1_000))).isFalse()
+    }
 }

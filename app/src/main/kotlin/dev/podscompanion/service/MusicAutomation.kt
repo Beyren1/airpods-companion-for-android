@@ -53,7 +53,7 @@ internal class MusicAutomation(
     private val settings: () -> AppSettings,
 ) {
     private val smartResume = SmartResume()
-    private val modeSwitcher = AppModeSwitcher()
+    private val modeSwitchers = mutableMapOf<String, AppModeSwitcher>()
     private val notifications = context.getSystemService(NotificationManager::class.java)
     private var launchJob: Job? = null
 
@@ -62,12 +62,17 @@ internal class MusicAutomation(
         scope.launch { watchConnections(scope) }
         scope.launch {
             settingsFlow.map { it.appModes }.distinctUntilChanged()
-                .flatMapLatest { enabled -> if (enabled) playingWithHeadphones() else flowOf(null) }
+                .flatMapLatest { enabled ->
+                    if (enabled) playingWithHeadphones(settingsFlow) else flowOf(null)
+                }
                 .collect { state ->
-                    val (pkg, connected) = state ?: Pair<String?, List<AapSessionState.Connected>>(null, emptyList())
-                    // Наушники отключили или функцию выключили: при следующем подключении правило сработает снова.
-                    // На паузе (pkg == null) не сбрасываем, чтобы не перебить режим, который пользователь выбрал сам.
-                    if (connected.isEmpty()) modeSwitcher.reset() else if (pkg != null) applyAppMode(pkg, connected)
+                    if (state == null) {
+                        modeSwitchers.clear()
+                        return@collect
+                    }
+                    val (pkg, connected, rules) = state
+                    modeSwitchers.keys.retainAll(connected.map { it.address }.toSet())
+                    if (pkg != null) applyAppMode(pkg, connected, rules)
                 }
         }
     }
@@ -186,15 +191,24 @@ internal class MusicAutomation(
     // ---------- Режим под приложение ----------
 
     /** Какое приложение играет (null — ничего) и какие наушники подключены напрямую. */
-    private fun playingWithHeadphones(): Flow<Pair<String?, List<AapSessionState.Connected>>?> = combine(
+    private fun playingWithHeadphones(settingsFlow: Flow<AppSettings>) = combine(
         media.nowPlaying.map { it?.takeIf { np -> np.playing }?.packageName }.distinctUntilChanged(),
-        aap.state.map { sessions -> sessions.sessions.filterIsInstance<AapSessionState.Connected>() }
-            .distinctUntilChanged { a, b -> a.map { it.address } == b.map { it.address } },
-    ) { pkg, connected -> pkg to connected }
+        aap.state.map { sessions ->
+            // Соединение устанавливается до первого ответа о режиме. Не тратим правило раньше времени.
+            sessions.sessions.filterIsInstance<AapSessionState.Connected>()
+                .filter { it.device.listeningMode != null && it.device.listeningMode != ListeningMode.UNKNOWN }
+        }.distinctUntilChanged { a, b -> a.map { it.address } == b.map { it.address } },
+        settingsFlow.map { it.appModeRules }.distinctUntilChanged(),
+    ) { pkg, connected, rules -> Triple(pkg, connected, rules) }
 
-    private fun applyAppMode(pkg: String, connected: List<AapSessionState.Connected>) {
-        val mode = modeSwitcher.onPlaying(pkg, settings().appModeRules) ?: return
+    private fun applyAppMode(
+        pkg: String,
+        connected: List<AapSessionState.Connected>,
+        rules: Map<String, ListeningMode>,
+    ) {
         connected.forEach { session ->
+            val switcher = modeSwitchers.getOrPut(session.address) { AppModeSwitcher() }
+            val mode = switcher.onPlaying(pkg, rules) ?: return@forEach
             if (!supports(session, mode)) return@forEach
             log.add("режим для ${media.appLabel(pkg)}: $mode · ${session.deviceName}")
             aap.send(session.address, AapCommand.SetListeningMode(mode))

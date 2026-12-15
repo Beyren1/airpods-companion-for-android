@@ -92,7 +92,7 @@ class AapRepository @Inject constructor(
         // Заряд по HFP меняется часто, а переподключаться из-за этого не нужно: сравниваем набор адресов.
         .distinctUntilChanged { a, b -> a?.map { it.device.address }?.toSet() == b?.map { it.device.address }?.toSet() }
         .let(::sessionsFor)
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), AapSessions())
+        .stateIn(scope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), AapSessions())
 
     private fun sessionsFor(targets: Flow<List<ConnectedAudioDevice>?>): Flow<AapSessions> = channelFlow {
         val jobs = HashMap<String, Job>()
@@ -109,6 +109,9 @@ class AapRepository @Inject constructor(
             val addresses = list?.map { it.device.address }
             (jobs.keys - addresses.orEmpty().toSet()).forEach { gone ->
                 jobs.remove(gone)?.cancel()
+                announcedStreams.remove(gone)
+                motionLogBudget.remove(gone)
+                streamLogCounts.remove(gone)
                 byAddress.update { it - gone }
             }
             list?.forEach { target ->
@@ -349,7 +352,7 @@ class AapRepository @Inject constructor(
         is AapEvent.ConversationalAwarenessChanged -> "адаптация к разговору ${if (enabled) "вкл" else "выкл"}"
         is AapEvent.HeadMotion -> "датчики головы"
         is AapEvent.ProximityKeys -> "ключи рекламы получены" + if (encryptionKey == null) " (без ключа шифрования)" else ""
-        is AapEvent.ControlChanged -> "${ControlId.name(id)} = " + value.joinToString(" ") { "%02X".format(it) }
+        is AapEvent.ControlChanged -> "${ControlId.name(id)} = " + Hex.encode(ByteArray(value.size) { value[it].toByte() })
         // Серийные номера в журнал не пишем: его показывают на скриншотах.
         is AapEvent.DeviceInfo -> "паспорт: ${info.modelNumber ?: "?"}, прошивка ${info.firmware ?: "?"}"
         is AapEvent.Unknown -> "неизвестный 0x%04X".format(opcode)

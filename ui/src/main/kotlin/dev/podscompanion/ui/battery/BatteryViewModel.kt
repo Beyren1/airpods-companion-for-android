@@ -9,6 +9,8 @@ import dev.podscompanion.bluetooth.scan.BluetoothUnavailableException
 import dev.podscompanion.bluetooth.scan.ScanIntensity
 import dev.podscompanion.data.PodsRepository
 import dev.podscompanion.data.NearbyPods
+import dev.podscompanion.data.sameDisplayAs
+import kotlinx.coroutines.flow.distinctUntilChanged
 import dev.podscompanion.data.aap.AapLog
 import dev.podscompanion.data.aap.AapRepository
 import dev.podscompanion.data.aap.AapSessions
@@ -262,14 +264,20 @@ class BatteryViewModel @Inject constructor(
                     )
                 }
         }
+        .onEach { if (_refreshing.value && it !is BatteryUiState.Searching) stopRefreshing() }
+        .distinctUntilChanged { old, new ->
+            old is BatteryUiState.Found && new is BatteryUiState.Found && old.nearby.sameDisplayAs(new.nearby)
+        }
         .throttleLatest(UI_FRAME_MS)
-        .onEach { if (it !is BatteryUiState.Searching) stopRefreshing() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BatteryUiState.Searching)
 
-    /** Свайп вниз: перезапуск скана. Индикатор крутится до первого результата, но не дольше 5 с. */
+    /** Свайп перезапускает радио, после ошибки — подписку целиком. */
     fun refresh() {
         _refreshing.value = true
-        restarts.value++
+        when (state.value) {
+            is BatteryUiState.Error, BatteryUiState.BluetoothOff -> restarts.value++
+            else -> repository.refreshScan()
+        }
         refreshTimeout?.cancel()
         refreshTimeout = viewModelScope.launch {
             delay(5_000)

@@ -17,6 +17,8 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -48,17 +50,26 @@ class ProximityKeyStore @Inject constructor(
             val legacy = entries.filterNot { it.startsWith(ENCRYPTED_PREFIX) }
             if (legacy.isNotEmpty()) {
                 val migrated = entries.filter { it.startsWith(ENCRYPTED_PREFIX) }.toMutableSet()
-                decoded.forEach { migrated += encode(it) }
-                context.keyStore.edit { prefs -> prefs[KEY] = migrated }
+                legacy.mapNotNull(::decode).forEach { migrated += encode(it) }
+                // Пока работал Keystore, новая сессия могла сохранить другую запись.
+                context.keyStore.edit { current ->
+                    if (current[KEY] == entries) current[KEY] = migrated
+                }
             }
             decoded
         }
         .distinctUntilChanged()
+        .flowOn(Dispatchers.IO)
 
     suspend fun save(keys: OwnPodsKeys) {
         context.keyStore.edit { prefs ->
-            val others = prefs[KEY].orEmpty().filterNot { decodeStored(it)?.address == keys.address }
-            prefs[KEY] = others.toSet() + encode(keys)
+            val entries = prefs[KEY].orEmpty()
+            val matching = entries.mapNotNull { line ->
+                decodeStored(line)?.takeIf { it.address == keys.address }?.let { line to it }
+            }
+            val previous = matching.singleOrNull()
+            if (previous != null && previous.first.startsWith(ENCRYPTED_PREFIX) && previous.second == keys) return@edit
+            prefs[KEY] = (entries - matching.map { it.first }.toSet()) + encode(keys)
         }
     }
 
@@ -85,6 +96,7 @@ class ProximityKeyStore @Inject constructor(
         decode(line)
     }
 
+    @Synchronized
     private fun secretKey(): SecretKey {
         val store = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         (store.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }

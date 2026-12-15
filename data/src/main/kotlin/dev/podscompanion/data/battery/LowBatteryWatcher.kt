@@ -54,7 +54,6 @@ class LowBatteryWatcher {
         }
         val device = deviceKey(own)
         resetTimers(except = device)
-        val sorted = thresholds.sortedDescending()
 
         var alert = false
         for ((part, reading) in readings(own)) {
@@ -67,7 +66,7 @@ class LowBatteryWatcher {
             state.last = reading
 
             // Ниже скольких порогов сейчас заряд. На зарядке не предупреждаем.
-            val zone = if (reading.charging) 0 else zoneOf(reading.percent, sorted)
+            val zone = if (reading.charging) 0 else zoneOf(reading.percent, thresholds)
             if (zone > state.notified) {
                 if (state.lowSinceMs == null) state.lowSinceMs = nowMs
                 if (nowMs - state.lowSinceMs!! >= STABLE_MS) {
@@ -80,7 +79,7 @@ class LowBatteryWatcher {
             }
 
             // Зарядился выше пройденного порога с запасом: о нём снова можно предупредить.
-            val recovered = zoneOf(reading.percent - REARM_MARGIN, sorted)
+            val recovered = zoneOf(reading.percent - REARM_MARGIN, thresholds)
             if (recovered < state.notified) {
                 if (state.highSinceMs == null) state.highSinceMs = nowMs
                 if (nowMs - state.highSinceMs!! >= STABLE_MS) {
@@ -92,6 +91,7 @@ class LowBatteryWatcher {
             }
         }
 
+        if (!alert && device !in shown) return null
         val low = BatteryPart.entries.mapNotNull { part ->
             states[device to part]?.takeIf { it.notified > 0 }?.last
         }
@@ -110,7 +110,7 @@ class LowBatteryWatcher {
         }
     }
 
-    private fun zoneOf(percent: Int, sortedDesc: List<Int>) = sortedDesc.count { percent <= it }
+    private fun zoneOf(percent: Int, thresholds: List<Int>) = thresholds.count { percent <= it }
 
     private fun deviceKey(status: PodsStatus) = status.owner ?: "model:${status.modelId}"
 

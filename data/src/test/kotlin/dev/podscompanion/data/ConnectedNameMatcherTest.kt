@@ -3,7 +3,6 @@ package dev.podscompanion.data
 import com.google.common.truth.Truth.assertThat
 import dev.podscompanion.protocol.advertising.PodsModel
 import org.junit.jupiter.api.Test
-import dev.podscompanion.protocol.util.Hex
 
 class ConnectedNameMatcherTest {
 
@@ -42,69 +41,11 @@ class ConnectedNameMatcherTest {
     }
 
     @Test
-    fun comparePacketHelpers() {
-        val inputs = Array(256) { i -> ByteArray(27) { (i + it).toByte() } }
-        val names = listOf("AirPods Max", "AirPods Pro 2 (USB-C)", "AirPods 4", "AirPods Max Beyren")
-        fun work(fast: Boolean): Int {
-            var result = 0
-            repeat(2_000) { i ->
-                val data = inputs[i % inputs.size]
-                val name = names[i % names.size]
-                val hex = if (fast) Hex.encode(data) else data.joinToString(" ") { "%02X".format(it.toInt() and 255) }
-                val models = if (fast) ConnectedNameMatcher.modelsForName(name) else OriginalMatcher.modelsForName(name)
-                result = result * 31 + hex.hashCode() + models.hashCode()
-            }
-            return result
-        }
-        val checksum = work(false)
-        check(checksum == work(true))
-        val before = mutableListOf<Long>()
-        val after = mutableListOf<Long>()
-        repeat(9) { round ->
-            for (fast in listOf(round % 2 == 0, round % 2 != 0)) {
-                val elapsed = kotlin.system.measureNanoTime { check(work(fast) == checksum) }
-                (if (fast) after else before).add(elapsed)
-            }
-        }
-        println("PACKET_HELPERS_2000_NS before=${before.sorted()} after=${after.sorted()}")
+    fun `результат сохраняется после вытеснения имени из кеша`() {
+        val name = "AirPods Max (USB-C) — тест"
+        val expected = ConnectedNameMatcher.modelsForName(name)
+        repeat(64) { ConnectedNameMatcher.modelsForName("AirPods Pro $it") }
+        assertThat(ConnectedNameMatcher.modelsForName(name)).isEqualTo(expected)
+        assertThat(expected).contains(PodsModel.AIRPODS_MAX_USB_C)
     }
-}
-
-private object OriginalMatcher {
-
-    fun score(model: PodsModel, deviceName: String): Int {
-        val name = words(deviceName)
-        return words(model.displayName).count { it in name }
-    }
-
-    /**
-     * Модели каталога, на которые имя похоже больше всего; пусто, если имя не похоже ни на одну.
-     *
-     * Apple называет наушники по линейке: «AirPods», «AirPods Pro», «AirPods Max». Поэтому имя
-     * без слова линейки («AirPods» у AirPods 4) не подходит к Pro и Max. Иначе при подключении
-     * AirPods 4 главными становились лежащие рядом Max или Pro 2.
-     */
-    fun modelsForName(deviceName: String): Set<PodsModel> {
-        val scored = PodsModel.entries.map { it to score(it, deviceName) }
-        val best = scored.maxOf { it.second }
-        if (best == 0) return emptySet()
-        val matched = scored.filter { it.second == best }.map { it.first }
-        val name = words(deviceName)
-        val sameLine = matched.filter { model -> LINE_WORDS.all { it in name || it !in words(model.displayName) } }
-        return sameLine.ifEmpty { matched }.toSet()
-    }
-
-    /** Все модели, на которые похожи имена подключённых устройств. */
-    fun knownModels(deviceNames: List<String>): Set<PodsModel> =
-        deviceNames.flatMapTo(mutableSetOf()) { modelsForName(it) }
-
-    /** Модель из [candidates] (наушники рядом), которая однозначно соответствует одному из имён. */
-    fun bestMatch(candidates: Collection<PodsModel>, deviceNames: List<String>): PodsModel? =
-        candidates.distinct().filter { it in knownModels(deviceNames) }.singleOrNull()
-
-    private val LINE_WORDS = setOf("pro", "max")
-
-    // «AirPods Pro 2 (USB-C)» → [airpods, pro, 2, usb, c]
-    private fun words(text: String): Set<String> =
-        text.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }.toSet()
 }

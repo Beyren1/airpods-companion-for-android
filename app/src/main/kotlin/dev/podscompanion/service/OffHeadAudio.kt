@@ -62,7 +62,10 @@ internal class OffHeadAudio(
     fun run(scope: CoroutineScope, settingsFlow: Flow<AppSettings>) {
         scope.launch {
             combine(
-                liveStatus.status,
+                liveStatus.status.distinctUntilChanged { old, new ->
+                    old?.audioAddress == new?.audioAddress && old?.connected == new?.connected &&
+                        old?.earKnown == new?.earKnown && old?.isOffHead == new?.isOffHead
+                },
                 connectedAudio.devices(),
                 settingsFlow.map { it.mediaToPhone }.distinctUntilChanged(),
             ) { status, devices, on -> Triple(status, devices, on) }
@@ -119,7 +122,8 @@ internal class OffHeadAudio(
                 if (offHead != null && offHead != lastOffHead) log(if (offHead) "наушники сняты" else "наушники надеты")
                 if (offHead != null) lastOffHead = offHead
 
-                val active = route.isActive(pods)
+                if (offHead == null) return@withLock
+                val active = offHead && !policy.movedByUs && route.isActive(pods)
                 val busy = audioManager.mode != AudioManager.MODE_NORMAL
                 when (policy.onUpdate(offHead, active, busy, now)) {
                     MediaRoute.PHONE -> moveToPhone(pods)

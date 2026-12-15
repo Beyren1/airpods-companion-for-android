@@ -19,7 +19,7 @@ android {
     }
 
     testOptions {
-        unitTests.all { it.useJUnitPlatform(); it.testLogging.showStandardStreams = true }
+        unitTests.all { it.useJUnitPlatform() }
     }
 }
 
