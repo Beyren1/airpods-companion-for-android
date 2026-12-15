@@ -155,6 +155,15 @@ internal class OffHeadAudio(
     }
 
     private suspend fun restore() {
+        switching = true
+        try {
+            restoreMedia()
+        } finally {
+            switching = false
+        }
+    }
+
+    private suspend fun restoreMedia() {
         val device = movedDevice
         val how = moved
         clearMoved()

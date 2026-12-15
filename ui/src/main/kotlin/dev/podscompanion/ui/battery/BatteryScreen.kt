@@ -45,6 +45,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -106,6 +107,8 @@ fun HomeScreen(
     onOpenAppSettings: (() -> Unit)? = null,
     nowPlaying: NowPlaying? = null,
     onMediaButton: (MediaButton) -> Unit = {},
+    pcTransfer: BatteryViewModel.PcTransfer = BatteryViewModel.PcTransfer.IDLE,
+    onReleaseForPc: () -> Unit = {},
 ) {
     val main = (state as? BatteryUiState.Found)?.nearby?.primary
     val session = if (main?.connected == true) aapSessions.forModel(main.model) else null
@@ -138,6 +141,9 @@ fun HomeScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                if (pcTransfer != BatteryViewModel.PcTransfer.IDLE) {
+                    PcTransferButton(pcTransfer, onReleaseForPc)
+                }
                 when (state) {
                     BatteryUiState.Searching -> Searching()
                     BatteryUiState.BluetoothOff -> BluetoothOff()
@@ -148,6 +154,9 @@ fun HomeScreen(
                             val mode = (session as? AapSessionState.Connected)?.device?.listeningMode
                                 ?.takeIf { it in availableModes(main.model) }
                             HeroCard(main, mode)
+                            if (main.audioAddress != null && pcTransfer == BatteryViewModel.PcTransfer.IDLE) {
+                                PcTransferButton(pcTransfer, onReleaseForPc)
+                            }
                         } else {
                             NotConnectedCard()
                         }
@@ -169,6 +178,26 @@ fun HomeScreen(
             }
         }
     }
+}
+
+@Composable
+private fun PcTransferButton(state: BatteryViewModel.PcTransfer, onRelease: () -> Unit) {
+    val context = LocalContext.current
+    val manual = state == BatteryViewModel.PcTransfer.MANUAL
+    val label = when (state) {
+        BatteryViewModel.PcTransfer.IDLE -> R.string.pc_release
+        BatteryViewModel.PcTransfer.BUSY -> R.string.pc_busy
+        BatteryViewModel.PcTransfer.RELEASED -> R.string.pc_ready
+        BatteryViewModel.PcTransfer.MANUAL -> R.string.pc_manual
+    }
+    OutlinedButton(
+        modifier = Modifier.fillMaxWidth(),
+        enabled = state == BatteryViewModel.PcTransfer.IDLE || manual,
+        onClick = {
+            if (manual) context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+            else onRelease()
+        },
+    ) { Text(stringResource(label)) }
 }
 
 /** Заголовок: имя наушников и как они подключены (зелёная точка — напрямую). */

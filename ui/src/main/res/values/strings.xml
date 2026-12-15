@@ -252,4 +252,9 @@
     <string name="done">Done</string>
     <string name="shade_notif_title">Notification in the shade</string>
     <string name="shade_notif_description">Android requires a notification while the app works in the background. It is already minimised, with no icon in the status bar. To remove it completely, turn it off on the screen that opens: background mode keeps working.</string>
+
+    <string name="pc_release">Disconnect from phone for PC</string>
+    <string name="pc_busy">Disconnecting…</string>
+    <string name="pc_ready">Now connect on your PC</string>
+    <string name="pc_manual">Open Bluetooth settings to disconnect</string>
 </resources>

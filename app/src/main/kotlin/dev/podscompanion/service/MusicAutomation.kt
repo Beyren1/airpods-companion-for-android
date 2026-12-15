@@ -49,7 +49,7 @@ internal class MusicAutomation(
     private val aap: AapRepository,
     private val connectedAudio: ConnectedAudioDevices,
     private val log: AutoPauseLog,
-    private val canPlay: (String) -> Boolean,
+    private val canPlay: (String, Long) -> Boolean,
     private val settings: () -> AppSettings,
 ) {
     private val smartResume = SmartResume()
@@ -112,7 +112,7 @@ internal class MusicAutomation(
         fun allowed(): Boolean {
             val current = settings()
             return current.autoLaunch && current.autoLaunchPackage == pkg &&
-                SystemClock.elapsedRealtime() - started < 30_000 && canPlay(address)
+                SystemClock.elapsedRealtime() - started < 30_000 && canPlay(address, started)
         }
         // Ждём, пока звук переключится на наушники, иначе первые секунды сыграют из динамика.
         delay(ROUTE_SETTLE_MS)

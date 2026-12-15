@@ -46,6 +46,7 @@ fun PodsNavHost() {
             val statsViewModel: StatsViewModel = hiltViewModel()
             val nowPlaying by musicViewModel.nowPlaying.collectAsStateWithLifecycle()
             val state by viewModel.state.collectAsStateWithLifecycle()
+            val pcTransfer by viewModel.pcTransfer.collectAsStateWithLifecycle()
             val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
             val settings by viewModel.settings.collectAsStateWithLifecycle()
             val aapSessions by viewModel.aapSessions.collectAsStateWithLifecycle()
@@ -63,6 +64,8 @@ fun PodsNavHost() {
                                 state, refreshing, viewModel::refresh,
                                 aapSessions = aapSessions,
                                 onAapCheck = viewModel::checkAap,
+                                pcTransfer = pcTransfer,
+                                onReleaseForPc = viewModel::releaseForPc,
                                 onCommand = viewModel::send,
                                 onOpenHeadphoneSettings = { nav.navigate(Routes.HEADPHONES) },
                                 nowPlaying = nowPlaying,

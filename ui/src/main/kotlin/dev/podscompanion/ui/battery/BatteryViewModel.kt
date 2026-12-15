@@ -3,6 +3,8 @@ package dev.podscompanion.ui.battery
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dev.podscompanion.bluetooth.route.AudioRoute
+import dev.podscompanion.bluetooth.scan.ConnectedAudioDevices
 import dev.podscompanion.bluetooth.scan.BluetoothUnavailableException
 import dev.podscompanion.bluetooth.scan.ScanIntensity
 import dev.podscompanion.data.PodsRepository
@@ -35,6 +37,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import android.os.SystemClock
 import dev.podscompanion.protocol.aap.AxisRecorder
@@ -80,7 +83,35 @@ class BatteryViewModel @Inject constructor(
     autoPauseLog: AutoPauseLog,
     private val aapRepository: AapRepository,
     private val aapLogger: AapLog,
+    private val audioRoute: AudioRoute,
+    private val connectedAudio: ConnectedAudioDevices,
 ) : ViewModel() {
+
+    enum class PcTransfer { IDLE, BUSY, RELEASED, MANUAL }
+
+    private val _pcTransfer = MutableStateFlow(PcTransfer.IDLE)
+    val pcTransfer = _pcTransfer.asStateFlow()
+
+    fun releaseForPc() {
+        val status = (state.value as? BatteryUiState.Found)?.nearby?.primary ?: return
+        val address = status.audioAddress ?: return
+        if (!status.connected || _pcTransfer.value != PcTransfer.IDLE) return
+        _pcTransfer.value = PcTransfer.BUSY
+        viewModelScope.launch {
+            val released = withTimeoutOrNull(4_000) {
+                val devices = connectedAudio.devices()
+                val target = devices.first()?.singleOrNull { it.device.address == address }
+                    ?: return@withTimeoutOrNull false
+                audioRoute.releaseForPc(target.device, { aapLogger.add("ПК: $it") }) {
+                    devices.first { list -> list != null && list.none { it.device.address == address } }
+                    true
+                }
+            } == true
+            _pcTransfer.value = if (released) PcTransfer.RELEASED else PcTransfer.MANUAL
+            delay(5_000)
+            _pcTransfer.value = PcTransfer.IDLE
+        }
+    }
 
     /** Прямое подключение к наушникам (расширенный режим). */
     val aapSessions: StateFlow<AapSessions> = aapRepository.state

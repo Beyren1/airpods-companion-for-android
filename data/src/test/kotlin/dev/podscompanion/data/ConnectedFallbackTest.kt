@@ -59,6 +59,8 @@ class ConnectedFallbackTest {
         val max = ConnectedFallback.status("AirPods Max", null, aap, 0).copy(audioAddress = "A")
         assertThat(max.readyForPlayback("A")).isTrue()
         assertThat(max.readyForPlayback("B")).isFalse()
+        assertThat(max.readyForPlayback("A", connectedAt = 1)).isFalse()
+        assertThat(max.copy(lastSeenMs = 2).readyForPlayback("A", connectedAt = 1)).isTrue()
         assertThat(max.copy(connected = false).readyForPlayback("A")).isFalse()
         assertThat(max.copy(earKnown = false).readyForPlayback("A")).isFalse()
         assertThat(max.copy(audioAddress = null).readyForPlayback("A")).isFalse()

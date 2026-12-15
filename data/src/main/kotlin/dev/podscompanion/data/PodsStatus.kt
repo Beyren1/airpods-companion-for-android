@@ -69,5 +69,5 @@ val PodsStatus.isOffHead: Boolean
     }
 
 /** Для Play нужны известное положение и именно та пара, для которой возник запрос. */
-fun PodsStatus.readyForPlayback(address: String): Boolean =
-    connected && audioAddress == address && earKnown && isWorn
+fun PodsStatus.readyForPlayback(address: String, connectedAt: Long = 0L): Boolean =
+    connected && audioAddress == address && earKnown && isWorn && lastSeenMs >= connectedAt

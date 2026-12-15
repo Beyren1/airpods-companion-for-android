@@ -254,4 +254,9 @@
     <string name="done">Готово</string>
     <string name="shade_notif_title">Уведомление в шторке</string>
     <string name="shade_notif_description">Без уведомления Android не даёт работать в фоне. Оно уже свёрнуто и без значка вверху экрана. Чтобы убрать его совсем, выключите его на открывшемся экране: фоновый режим продолжит работать.</string>
+
+    <string name="pc_release">Отключить от телефона для ПК</string>
+    <string name="pc_busy">Отключение…</string>
+    <string name="pc_ready">Подключите наушники на ПК</string>
+    <string name="pc_manual">Отключить вручную в настройках Bluetooth</string>
 </resources>

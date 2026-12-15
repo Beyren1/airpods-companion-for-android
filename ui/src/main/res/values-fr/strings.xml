@@ -252,4 +252,9 @@
     <string name="done">Terminé</string>
     <string name="shade_notif_title">Notification dans le volet</string>
     <string name="shade_notif_description">Android exige une notification pour fonctionner en arrière-plan. Elle est déjà réduite, sans icône dans la barre d’état. Pour la supprimer complètement, désactivez-la sur l’écran qui s’ouvre : le mode arrière-plan continue de fonctionner.</string>
+
+    <string name="pc_release">Déconnecter du téléphone pour le PC</string>
+    <string name="pc_busy">Déconnexion…</string>
+    <string name="pc_ready">Connectez les écouteurs sur le PC</string>
+    <string name="pc_manual">Déconnecter dans les paramètres Bluetooth</string>
 </resources>

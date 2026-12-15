@@ -129,9 +129,9 @@ class PodsService : LifecycleService() {
         policy.reset()
     }
 
-    private fun canPlay(address: String): Boolean {
+    private fun canPlay(address: String, connectedAt: Long = 0L): Boolean {
         val status = latestStatus.value ?: return false
-        return settings.backgroundEnabled && status.readyForPlayback(address) &&
+        return settings.backgroundEnabled && status.readyForPlayback(address, connectedAt) &&
             audioManager.mode == AudioManager.MODE_NORMAL && !audioManager.isMusicActive &&
             !mediaRepository.anyPlaying() && audioRoute.isMediaOutput(address)
     }
@@ -331,7 +331,7 @@ class PodsService : LifecycleService() {
                 resumeJob = lifecycleScope.launch {
                     // Отсекаем краткий всплеск датчика. Снятие или смена пары отменяет задачу.
                     delay(500)
-                    if (offHeadAudio.holding) offHeadAudio.restoreNow(address)
+                    offHeadAudio.restoreNow(address)
                     if (!settings.autoPause || !policy.withinWindow(previous.at, SystemClock.elapsedRealtime()) ||
                         !canPlay(address)) {
                         autoPauseLog.add("→ продолжение отменено: проверьте наушники и вывод звука")
