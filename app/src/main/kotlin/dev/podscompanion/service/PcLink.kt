@@ -39,6 +39,7 @@ internal class PcLink(
     context: Context,
     private val audioManager: AudioManager,
     private val connectedAudio: ConnectedAudioDevices,
+    private val route: dev.podscompanion.bluetooth.route.AudioRoute,
     private val scanner: PcSignalScanner,
     private val link: DeviceLink,
     private val connector: PodsConnector,
@@ -77,7 +78,8 @@ internal class PcLink(
         }
         scope.launch {
             link.taking.collect { hash ->
-                if (connectedHere(hash) == null || !audioManager.isMusicActive) return@collect
+                val device = connectedHere(hash) ?: return@collect
+                if (audioManager.mode != AudioManager.MODE_NORMAL || !route.isMediaOutput(device.address) || !audioManager.isMusicActive) return@collect
                 log.add("ПК забирает наушники: пауза на телефоне")
                 pause()
             }
@@ -87,8 +89,12 @@ internal class PcLink(
                 if (audioManager.mode != AudioManager.MODE_NORMAL) return@collect
                 val device = connectedHere(hash) ?: return@collect
                 log.add("ПК забирает наушники: отпускаю ${connector.nameOf(device)}")
-                if (audioManager.isMusicActive) pause()
-                connector.release(device, log::add)
+                kotlinx.coroutines.withTimeoutOrNull(4_000) {
+                    route.releaseForPc(device, log::add) {
+                        connectedAudio.devices().first { list -> list != null && list.none { it.device.address == device.address } }
+                        true
+                    }
+                }
             }
         }
     }

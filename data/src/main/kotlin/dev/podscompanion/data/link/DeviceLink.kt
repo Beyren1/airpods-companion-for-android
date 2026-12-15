@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -125,7 +126,11 @@ class DeviceLink @Inject constructor(
                 if (enabled.value) say(LinkMessage.Type.HI)
             }
         }
-        scope.launch(Dispatchers.IO) { receiveLoop(scope) }
+        scope.launch(Dispatchers.IO) {
+            enabled.collectLatest { active ->
+                if (active) kotlinx.coroutines.coroutineScope { receiveLoop(this) }
+            }
+        }
         scope.launch {
             // Подключились или отключились наушники — сразу сообщаем ПК. Первое значение — при запуске:
             // широковещательное «hi», чтобы ПК ответил и мы узнали о нём, не дожидаясь его минуты.
@@ -195,10 +200,12 @@ class DeviceLink @Inject constructor(
         } else {
             // ПК давно не слышно (мог пропустить его hello): зовём всех в сети, ответит тот, где программа.
             log.add("отдаю наушники: ПК не слышно, зову всех в сети")
-            broadcastTargets().forEach { target -> runScope?.launch { send(message, target); sendRepeated(message, target) } }
+            withContext(Dispatchers.IO) { broadcastTargets() }.forEach { target -> runScope?.launch { send(message, target); sendRepeated(message, target) } }
         }
         val hash = PcSignal.hashHex(address)
-        val taken = withTimeoutOrNull(GIVE_WAIT_MS) { _peers.first { list -> list.any { it.has(hash) } } } != null
+        val taken = withTimeoutOrNull(GIVE_WAIT_MS) {
+            _peers.first { list -> list.any { (pc == null || pc.id == it.id) && it.has(hash) } }
+        } != null
         log.add(if (taken) "ПК забрал наушники" else "ПК не забрал наушники")
         return taken
     }
@@ -237,7 +244,7 @@ class DeviceLink @Inject constructor(
     private suspend fun say(type: LinkMessage.Type) {
         if (!enabled.value) return
         val message = message(type, ownPods())
-        val targets = broadcastTargets() + _peers.value.map { it.address } + listOfNotNull(lastPcAddress)
+        val targets = withContext(Dispatchers.IO) { broadcastTargets() } + _peers.value.map { it.address } + listOfNotNull(lastPcAddress)
         targets.distinct().forEach { send(message, it) }
     }
 
@@ -380,6 +387,6 @@ class DeviceLink @Inject constructor(
         const val GIVE_WAIT_MS = 15_000L
         const val PEER_TIMEOUT_MS = 90_000L
         const val CLEANUP_MS = 30_000L
-        const val RETRY_MS = 30_000L
+        const val RETRY_MS = 5_000L
     }
 }

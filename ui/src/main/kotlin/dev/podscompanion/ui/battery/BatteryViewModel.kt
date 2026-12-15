@@ -104,7 +104,7 @@ class BatteryViewModel @Inject constructor(
     private val connectedAudio: ConnectedAudioDevices,
 ) : ViewModel() {
 
-    enum class PcTransfer { IDLE, BUSY, RELEASED, MANUAL }
+    enum class PcTransfer { IDLE, BUSY, RELEASED, CONNECTED, MANUAL }
 
     private val _pcTransfer = MutableStateFlow(PcTransfer.IDLE)
     val pcTransfer = _pcTransfer.asStateFlow()
@@ -115,7 +115,8 @@ class BatteryViewModel @Inject constructor(
         if (!status.connected || _pcTransfer.value != PcTransfer.IDLE) return
         _pcTransfer.value = PcTransfer.BUSY
         viewModelScope.launch {
-            val released = if (linkedPc.value != null) deviceLink.give(address) else withTimeoutOrNull(4_000) {
+            val linked = linkedPc.value != null
+            val released = if (linked) deviceLink.give(address) else withTimeoutOrNull(4_000) {
                 val devices = connectedAudio.devices()
                 val target = devices.first()?.singleOrNull { it.device.address == address }
                     ?: return@withTimeoutOrNull false
@@ -124,7 +125,11 @@ class BatteryViewModel @Inject constructor(
                     true
                 }
             } == true
-            _pcTransfer.value = if (released) PcTransfer.RELEASED else PcTransfer.MANUAL
+            _pcTransfer.value = when {
+                !released -> PcTransfer.MANUAL
+                linked -> PcTransfer.CONNECTED
+                else -> PcTransfer.RELEASED
+            }
             delay(5_000)
             _pcTransfer.value = PcTransfer.IDLE
         }

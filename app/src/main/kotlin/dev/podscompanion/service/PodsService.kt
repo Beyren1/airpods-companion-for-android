@@ -214,7 +214,7 @@ class PodsService : LifecycleService() {
                 peers.firstOrNull { pc -> pc.pods.any { it.here } }?.name?.takeIf { devices.orEmpty().none { it.supportsAap } }
             }.distinctUntilChanged().collect(notifications::showOnPc)
         }
-        pcLink = PcLink(this, audioManager, connectedAudio, pcSignalScanner, deviceLink, podsConnector, podsTakeOver, aapLog).also { it.run(lifecycleScope) }
+        pcLink = PcLink(this, audioManager, connectedAudio, audioRoute, pcSignalScanner, deviceLink, podsConnector, podsTakeOver, aapLog).also { it.run(lifecycleScope) }
         CarAudioPriority(this, connectedAudio, audioRoute, aapLog).run(lifecycleScope, settingsRepository.settings)
         offHeadAudio = OffHeadAudio(audioManager, connectedAudio, audioRoute, liveStatus, aapLog)
         offHeadAudio.run(lifecycleScope, settingsRepository.settings)
@@ -249,6 +249,7 @@ class PodsService : LifecycleService() {
 
     /** Кнопка в виджете: наушники у телефона — отдаём ПК, иначе забираем с ПК. */
     private suspend fun switchPods() {
+        if (audioManager.mode != AudioManager.MODE_NORMAL) return
         val here = connectedAudio.devices().first().orEmpty()
             .firstOrNull { it.supportsAap || ConnectedNameMatcher.knownModels(listOf(it.name)).isNotEmpty() }
         val ok = if (here == null) takeFromPc("виджет") else deviceLink.give(here.device.address)

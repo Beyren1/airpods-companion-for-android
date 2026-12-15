@@ -20,8 +20,6 @@ import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
@@ -89,26 +87,6 @@ class PodsConnector @Inject constructor(
             log("забрать: $name — звук не подключился за ${WAIT_MS / 1_000} с")
         }
         return TakeOverResult.Failed
-    }
-
-    /**
-     * Отпустить наушники, чтобы их забрало другое устройство (ПК попросил по сети).
-     * Тот же скрытый вызов, что и при подключении, только disconnect, у профилей звука и звонков.
-     */
-    @SuppressLint("MissingPermission")
-    suspend fun release(device: BluetoothDevice, log: (String) -> Unit): Boolean {
-        exemptHiddenApis()
-        return coroutineScope {
-            listOf("A2DP" to BluetoothProfile.A2DP, "HFP" to BluetoothProfile.HEADSET).map { (name, profile) ->
-                async {
-            val error = runCatching { profileCall(profile, device, "disconnect") }.exceptionOrNull()
-            currentCoroutineContext().ensureActive()
-            val cause = (error as? java.lang.reflect.InvocationTargetException)?.targetException ?: error
-            log(if (cause == null) "отпустить: $name.disconnect вызван" else "отпустить: $name.disconnect — ошибка ${cause.javaClass.simpleName}: ${cause.message}")
-                    cause == null
-                }
-            }.awaitAll().any { it }
-        }
     }
 
     /** Сопряжённые наушники Apple/Beats: в их SDP-записи есть сервис AAP. */

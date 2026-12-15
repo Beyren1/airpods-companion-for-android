@@ -271,4 +271,6 @@
     <string name="link_hint">Saisissez les 16 caractères de Pods Companion sur le PC. Activez le mode arrière-plan.</string>
     <string name="link_saved">Code enregistré. Appuyez pour remplacer ou supprimer.</string>
     <string name="link_remove">Supprimer</string>
+    <string name="pc_give">Transférer au PC</string>
+    <string name="pc_connected">Écouteurs connectés au PC</string>
 </resources>

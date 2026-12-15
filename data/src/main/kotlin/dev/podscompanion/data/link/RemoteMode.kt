@@ -9,7 +9,6 @@ import dev.podscompanion.protocol.aap.ListeningMode
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -30,9 +29,7 @@ class RemoteMode @Inject constructor(
         }
         aap.send(device.address, AapCommand.SetListeningMode(mode))
         val confirmed = withTimeoutOrNull(CONFIRM_MS) {
-            aap.state.mapNotNull { s ->
-                (s.sessions.firstOrNull { it.address == device.address } as? AapSessionState.Connected)?.device?.listeningMode
-            }.first { it == mode }
+            aap.reportedMode(device.address).first { it == mode }
         }
         log.add(if (confirmed != null) "режим для ПК: $confirmed" else "режим для ПК: наушники не подтвердили")
         return confirmed

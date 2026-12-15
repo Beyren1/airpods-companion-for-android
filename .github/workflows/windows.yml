@@ -35,6 +35,27 @@ jobs:
           dotnet publish windows/src/PodsCompanion.App -c Release -r win-x64 --self-contained true
           -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
           -p:EnableCompressionInSingleFile=true -o windows/out
+      - name: Verify the packaged app opens its main window
+        shell: pwsh
+        run: |
+          $app = Start-Process -FilePath "$PWD/windows/out/PodsCompanion.exe" -PassThru
+          try {
+            for ($i=0; $i -lt 100; $i++) {
+              Start-Sleep -Milliseconds 250
+              $app.Refresh()
+              if ($app.HasExited) { throw "Early exit $($app.ExitCode)" }
+              if ($app.MainWindowHandle -ne 0 -and $app.MainWindowTitle -eq "Pods Companion") {
+                Write-Host "Visible window: $($app.MainWindowTitle)"
+                break
+              }
+            }
+            if ($app.MainWindowTitle -ne "Pods Companion") { throw "Expected visible Pods Companion window" }
+            Start-Sleep 2
+            $app.Refresh()
+            if ($app.HasExited -or $app.MainWindowHandle -eq 0) { throw "Window disappeared" }
+          } finally {
+            if (!$app.HasExited) { $app.Kill() }
+          }
       - name: Build installer
         shell: pwsh
         run: |

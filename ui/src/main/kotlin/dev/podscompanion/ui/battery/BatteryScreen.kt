@@ -156,7 +156,7 @@ fun HomeScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 if (pcTransfer != BatteryViewModel.PcTransfer.IDLE) {
-                    PcTransferButton(pcTransfer, onReleaseForPc)
+                    PcTransferButton(pcTransfer, linkedPc != null, onReleaseForPc)
                 }
                 when (state) {
                     BatteryUiState.Searching -> Searching()
@@ -169,7 +169,7 @@ fun HomeScreen(
                                 ?.takeIf { it in availableModes(main.model) }
                             HeroCard(main, mode)
                             if (main.audioAddress != null && pcTransfer == BatteryViewModel.PcTransfer.IDLE) {
-                                PcTransferButton(pcTransfer, onReleaseForPc)
+                                PcTransferButton(pcTransfer, linkedPc != null, onReleaseForPc)
                             }
                             // Рядом, но подключены к другому устройству (ПК): можно забрать на телефон.
                             if (!main.connected && main.advertised) TakeOverButton(takeOver) { onTakeOver(main) }
@@ -202,11 +202,12 @@ fun HomeScreen(
 }
 
 @Composable
-private fun PcTransferButton(state: BatteryViewModel.PcTransfer, onRelease: () -> Unit) {
+private fun PcTransferButton(state: BatteryViewModel.PcTransfer, linked: Boolean, onRelease: () -> Unit) {
     val context = LocalContext.current
     val manual = state == BatteryViewModel.PcTransfer.MANUAL
     val label = when (state) {
-        BatteryViewModel.PcTransfer.IDLE -> R.string.pc_release
+        BatteryViewModel.PcTransfer.IDLE -> if (linked) R.string.pc_give else R.string.pc_release
+        BatteryViewModel.PcTransfer.CONNECTED -> R.string.pc_connected
         BatteryViewModel.PcTransfer.BUSY -> R.string.pc_busy
         BatteryViewModel.PcTransfer.RELEASED -> R.string.pc_ready
         BatteryViewModel.PcTransfer.MANUAL -> R.string.pc_manual

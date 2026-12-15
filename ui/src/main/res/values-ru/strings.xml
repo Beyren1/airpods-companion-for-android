@@ -273,4 +273,6 @@
     <string name="link_hint">Введи 16 символов из окна Pods Companion на ПК. Включи фоновый режим.</string>
     <string name="link_saved">Код сохранён. Нажми, чтобы заменить или удалить.</string>
     <string name="link_remove">Удалить код</string>
+    <string name="pc_give">Передать на ПК</string>
+    <string name="pc_connected">Наушники подключены к ПК</string>
 </resources>

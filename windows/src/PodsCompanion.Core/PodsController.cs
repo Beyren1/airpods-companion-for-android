@@ -173,6 +173,8 @@ public sealed class PodsController : IDisposable
         if (Settings.SelectedAddress is { } selected && all.FirstOrDefault(p => p.Address == selected) is { } chosen) return chosen;
         var connected = all.FirstOrDefault(p => p.Connected);
         if (connected != null) return connected;
+        var max = all.Where(p => p.Name.Contains("AirPods Max", StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
+        if (max.Count == 1) return max[0];
         var now = DateTime.UtcNow;
         return all
             .Select(p => (Pods: p, Nearby: scanner.Tracker.Best(p.Models, now)))
@@ -191,7 +193,7 @@ public sealed class PodsController : IDisposable
     public async Task<bool> TakeOverAsync(string reason)
     {
         var pods = Snapshot().Pods;
-        if (pods == null) return false;
+        if (pods == null || micInUse) return false;
         if (pods.Connected) return true;
         if (Interlocked.Increment(ref busy) > 1)
         {
@@ -240,7 +242,16 @@ public sealed class PodsController : IDisposable
     public async Task ReleaseAsync()
     {
         var pods = Snapshot().Pods;
-        if (pods == null || !pods.Connected) return;
+        if (pods == null || !pods.Connected || micInUse || Interlocked.CompareExchange(ref busy, 1, 0) != 0) return;
+        Changed?.Invoke();
+        try { await ReleaseSelectedAsync(pods); }
+        catch (Exception ex) { Log($"ошибка передачи: {ex.Message}"); }
+        finally { Interlocked.Decrement(ref busy); Changed?.Invoke(); }
+    }
+
+    private async Task ReleaseSelectedAsync(PairedPods pods)
+    {
+        ResetPlayback();
         releasedAt = DateTime.UtcNow;
         Log($"отпустить: {pods.Name}");
         try
@@ -263,7 +274,7 @@ public sealed class PodsController : IDisposable
             Log("телефон не забрал наушники");
             PhoneDidNotTake?.Invoke();
         }
-        await signal;
+        _ = signal.ContinueWith(t => Log($"сигнал: {t.Exception?.GetBaseException().Message}"), TaskContinuationOptions.OnlyOnFaulted);
     }
 
     /// <summary>Включить режим шумоподавления через телефон (<see cref="LinkPods.Modes"/>).</summary>
@@ -292,7 +303,7 @@ public sealed class PodsController : IDisposable
     /// <summary>Телефон забирает наушники и просит ПК отпустить их: отключаем сразу, без сигнала «забери».</summary>
     private async Task OnReleaseRequestedAsync(string hash)
     {
-        if (micInUse) return;
+        if (micInUse || busy > 0) return;
         var pods = paired.Current.FirstOrDefault(p => p.Connected && LinkMessage.HashOf(p.Address) == hash);
         if (pods == null) return;
         releasedAt = DateTime.UtcNow;
@@ -376,7 +387,7 @@ public sealed class PodsController : IDisposable
             var quiet = DateTime.UtcNow + LeftQuiet;
             if (quiet > autoQuietUntil) autoQuietUntil = quiet;
             // Наушники ушли (к телефону или выключились): не даём музыке заиграть из колонок.
-            if (Settings.PauseOnDisconnect && media.AnyPlaying)
+            if (Settings.PauseOnDisconnect && media.AnyPlaying && (Settings.SelectedAddress == null || Settings.SelectedAddress == pods.Address))
             {
                 _ = Task.Run(async () =>
                 {
@@ -393,6 +404,8 @@ public sealed class PodsController : IDisposable
     private int playbackEpoch;
     private DateTime lastPacket;
     private bool worn;
+
+    public Task<bool> ControlMediaAsync(string action) => media.SendAsync(action);
 
     public void ResetPlayback()
     {

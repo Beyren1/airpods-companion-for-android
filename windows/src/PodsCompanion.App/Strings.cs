@@ -16,6 +16,7 @@ internal static class Strings
 
     public static string PairCode => T("Phone link code", "Код связи с телефоном", "Code de liaison du téléphone");
     public static string CodeHint => T("Android → Music → PC link code. Keep this code private.", "На телефоне открой «Музыка» → «Код связи с ПК». Не передавай этот код другим.", "Android → Musique → Code de liaison PC. Gardez ce code secret.");
+    public static string PlayerUnavailable => T("Open a supported player first.", "Открой плеер с поддержкой управления из Windows.", "Ouvrez un lecteur compatible.");
     public static string AppName => "Pods Companion";
     public static string NoPods => T("No paired AirPods", "Нет сопряжённых AirPods", "Aucun AirPods associé");
     public static string NoPodsHint => T(

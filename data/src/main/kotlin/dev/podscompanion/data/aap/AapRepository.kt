@@ -75,9 +75,12 @@ class AapRepository @Inject constructor(
         /** Буфер на 16 команд: несколько настроек подряд не затирают друг друга; лишние — самые старые — выбрасываются. */
         val commands = Channel<ByteArray>(16, BufferOverflow.DROP_OLDEST)
         val mode = ModeRequest()
+        val reported = MutableStateFlow<ListeningMode?>(null)
         /** Разбудить таймер повторов: появился запрос режима. */
         val wake = Channel<Unit>(Channel.CONFLATED)
     }
+
+    fun reportedMode(address: String): StateFlow<ListeningMode?> = link(address).reported
 
     private val links = ConcurrentHashMap<String, Link>()
 
@@ -110,6 +113,7 @@ class AapRepository @Inject constructor(
             val addresses = list?.map { it.device.address }
             (jobs.keys - addresses.orEmpty().toSet()).forEach { gone ->
                 jobs.remove(gone)?.cancel()
+                links[gone]?.reported?.value = null
                 announcedStreams.remove(gone)
                 motionLogBudget.remove(gone)
                 streamLogCounts.remove(gone)
@@ -230,6 +234,7 @@ class AapRepository @Inject constructor(
             attempt++
             send(AapSessionState.Connecting(target.name, address, attempt))
             log.add("${target.name}: подключение, попытка $attempt")
+            link.reported.value = null
             var device = AapDeviceState()
             var connected = false
             var method = "?"
@@ -328,6 +333,7 @@ class AapRepository @Inject constructor(
                             else log.add("← ${Hex.encode(io.data)}" + (event?.let { " · ${it.label()}" } ?: ""))
                             if (event is AapEvent.ListeningModeChanged) {
                                 if (event.mode == ListeningMode.UNKNOWN) return@collect
+                                link.reported.value = event.mode
                                 if (link.mode.onReported(event.mode, SystemClock.elapsedRealtime())) {
                                     log.add("${target.name}: приоритет наушников, ${event.mode}")
                                 }

@@ -1,10 +1,8 @@
 using System;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Interop;
 using PodsCompanion.Core;
 using PodsCompanion.Core.Advertising;
 using PodsCompanion.Core.Bluetooth;
@@ -12,7 +10,7 @@ using PodsCompanion.Core.Switching;
 
 namespace PodsCompanion.App;
 
-/// <summary>Окно над треем, как у значков громкости и сети в Windows 11: прячется, когда щёлкают мимо.</summary>
+/// <summary>Основное окно. Крестик скрывает его в трей, кнопка выхода завершает процесс.</summary>
 public partial class FlyoutWindow : Window
 {
     private readonly PodsController controller;
@@ -59,6 +57,23 @@ public partial class FlyoutWindow : Window
         Hide();
     }
 
+    private async void MediaClick(object sender, RoutedEventArgs e)
+    {
+        MediaError.Visibility = Visibility.Collapsed;
+        if (sender is not Button { Tag: string action }) return;
+        if (action == "sound")
+        {
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-settings:sound") { UseShellExecute = true }); }
+            catch (Exception ex) { controller.Log(ex.Message); }
+            return;
+        }
+        if (!await controller.ControlMediaAsync(action))
+        {
+            MediaError.Text = Strings.PlayerUnavailable;
+            MediaError.Visibility = Visibility.Visible;
+        }
+    }
+
     private void OnBluetooth(object sender, RoutedEventArgs e)
     {
         try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-settings:bluetooth") { UseShellExecute = true }); }
@@ -84,13 +99,14 @@ public partial class FlyoutWindow : Window
         BatteryGrid.Children.Clear();
         Headset.Visibility = s.Pods?.Name.Contains("AirPods Max", StringComparison.OrdinalIgnoreCase) == true
             ? Visibility.Visible : Visibility.Collapsed;
-        ModeSection.Visibility = Visibility.Collapsed;
+
         if (s.BluetoothOff || s.Pods == null)
         {
             TitleText.Text = s.BluetoothOff ? Strings.BluetoothOff : Strings.NoPods;
             StatusText.Text = s.BluetoothOff ? "" : Strings.NoPodsHint;
             EarText.Text = "";
             PhoneText.Text = "";
+            ModeSection.Visibility = Visibility.Collapsed;
             ConnectButton.Visibility = Visibility.Collapsed;
             return;
         }
@@ -135,7 +151,8 @@ public partial class FlyoutWindow : Window
         RenderModes(s);
         HotkeyHint.Text = HotkeyWorks ? Strings.HotkeyHint : "";
         ConnectButton.Visibility = Visibility.Visible;
-        ConnectButton.IsEnabled = !s.Busy;
+        ConnectButton.IsEnabled = !s.Busy && !s.MicInUse;
+        PodsPicker.IsEnabled = !s.Busy;
         ConnectButton.Content = s.Busy ? Strings.Connecting : pods.Connected ? Strings.Disconnect : Strings.ConnectToPc;
     }
 
@@ -158,11 +175,11 @@ public partial class FlyoutWindow : Window
     {
         // Режимы включает телефон, и только пока наушники у него: если телефон обратится к наушникам,
         // подключённым к ПК, они уходят с ПК. Когда наушники у ПК, режим меняют на самих наушниках.
-        bool available = s.Phone != null && s.PodsOnPhone;
+        bool available = s.Phone != null && s.PodsOnPhone && s.Pods?.Connected == false;
         ModeSection.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
         if (!available) return;
         // «Адаптивный» есть у вкладышей с шумоподавлением, у Max его нет.
-        var modes = s.Nearby?.Message.Model?.Kind == PodsKind.Single ? LinkPods.Modes.Take(3) : LinkPods.Modes;
+        var modes = Headset.Visibility == Visibility.Visible || s.Nearby?.Message.Model?.Kind == PodsKind.Single ? LinkPods.Modes.Take(3) : LinkPods.Modes;
         var wanted = modes.ToList();
         if (ModeGrid.Children.Count != wanted.Count)
         {
@@ -212,8 +229,8 @@ public partial class FlyoutWindow : Window
 
         // Выбор наушников нужен, только если сопряжено несколько пар.
         PodsPicker.Visibility = s.AllPaired.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
-        var names = s.AllPaired.Select(p => p.Name).ToList();
-        if (!PodsPicker.Items.Cast<PairedPods>().Select(p => p.Name).SequenceEqual(names))
+        var names = s.AllPaired.Select(p => (p.Address, p.Name)).ToList();
+        if (!PodsPicker.Items.Cast<PairedPods>().Select(p => (p.Address, p.Name)).SequenceEqual(names))
         {
             PodsPicker.Items.Clear();
             foreach (var p in s.AllPaired) PodsPicker.Items.Add(p);

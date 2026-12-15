@@ -271,4 +271,6 @@
     <string name="link_hint">Enter the 16 characters shown in Pods Companion on your PC. Enable background mode.</string>
     <string name="link_saved">Code saved. Tap to replace or remove.</string>
     <string name="link_remove">Remove code</string>
+    <string name="pc_give">Transfer to PC</string>
+    <string name="pc_connected">Headphones connected to PC</string>
 </resources>

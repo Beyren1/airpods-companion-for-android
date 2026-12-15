@@ -5,7 +5,7 @@ namespace PodsCompanion.Core;
 /// <summary>Настройки приложения. Хранятся в %AppData%\PodsCompanion\settings.json.</summary>
 public sealed class AppSettings
 {
-    /// <summary>Забирать наушники на ПК, когда на ПК начинает играть звук, а наушники надеты.</summary>
+    /// <summary>Общий секрет этой установки и телефона. Не выводить в журнал.</summary>
     public string LinkCode { get; set; } =
         System.Security.Cryptography.RandomNumberGenerator.GetString("ABCDEFGHJKLMNPQRSTUVWXYZ23456789", 16);
 

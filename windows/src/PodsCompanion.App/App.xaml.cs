@@ -60,6 +60,7 @@ public partial class App : Application
 
         if (!e.Args.Contains("--background")) ShowFlyout();
         await controller.StartAsync();
+        if (Dispatcher.HasShutdownStarted) return;
 
         updateTimer.Tick += (_, _) => _ = CheckUpdateAsync();
         updateTimer.Start();

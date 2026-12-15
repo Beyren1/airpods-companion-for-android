@@ -60,6 +60,15 @@ public static class BluetoothAudioControl
 
     private static int Send(string addressHex, string podsName, uint propertyId, Action<string>? log)
     {
+        // Name match avoids opening unrelated audio topologies. Keep an address-only fallback
+        // for renamed endpoints and for systems that use a generic localized name.
+        var sent = SendMatching(addressHex, podsName, propertyId, log, true, out var stereo);
+        return stereo ? sent : sent + SendMatching(addressHex, podsName, propertyId, log, false, out _);
+    }
+
+    private static int SendMatching(string addressHex, string podsName, uint propertyId, Action<string>? log, bool byName, out bool stereo)
+    {
+        stereo = false;
         int sent = 0;
         var done = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
@@ -74,8 +83,9 @@ public static class BluetoothAudioControl
                 string name = FriendlyName(endpoint);
                 try
                 {
-                    string? error = TryGetFilter(endpoint, out var part, out var filterId);
                     bool nameMatch = NameMatches(name, podsName);
+                    if (nameMatch != byName) continue;
+                    string? error = TryGetFilter(endpoint, out var part, out var filterId);
                     if (error != null)
                     {
                         // Подробности только про похожие устройства, чтобы не засорять журнал колонками и микрофонами.
@@ -83,8 +93,13 @@ public static class BluetoothAudioControl
                         continue;
                     }
                     // У гарнитуры (BTHHFENUM) адреса в пути нет, её находим по имени устройства.
-                    if ((IsFilterOf(filterId, addressHex) || nameMatch && IsBluetoothFilter(filterId)) && done.Add(filterId))
-                        sent += Fire(enumerator, part, filterId, propertyId, log);
+                    var handsFree = filterId.Contains("BTHHFENUM", StringComparison.OrdinalIgnoreCase);
+                    if ((IsFilterOf(filterId, addressHex) || nameMatch && handsFree) && done.Add(filterId))
+                    {
+                        var countSent = Fire(enumerator, part, filterId, propertyId, log);
+                        sent += countSent;
+                        stereo |= countSent > 0 && !handsFree;
+                    }
                 }
                 catch (Exception e) when (e is COMException or InvalidCastException)
                 {
@@ -96,7 +111,7 @@ public static class BluetoothAudioControl
                 }
             }
             Marshal.ReleaseComObject(collection);
-            if (done.Count == 0) log?.Invoke($"  среди {count} звуковых устройств этих наушников нет");
+            if (!byName && done.Count == 0) log?.Invoke($"  среди {count} звуковых устройств этих наушников нет");
         }
         finally
         {

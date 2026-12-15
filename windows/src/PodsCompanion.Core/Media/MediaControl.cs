@@ -18,6 +18,24 @@ public sealed class MediaControl
     /// <summary>Какое-то приложение начало играть (вызывается из фонового потока).</summary>
     public event Action<string>? PlaybackStarted;
 
+    public async Task<bool> SendAsync(string action)
+    {
+        try
+        {
+            var session = manager?.GetCurrentSession();
+            if (session == null) return false;
+            ForgetPaused();
+            return action switch
+            {
+                "prev" => await session.TrySkipPreviousAsync(),
+                "next" => await session.TrySkipNextAsync(),
+                "toggle" => await session.TryTogglePlayPauseAsync(),
+                _ => false,
+            };
+        }
+        catch (Exception) { return false; }
+    }
+
     public async Task StartAsync()
     {
         manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
@@ -103,12 +121,25 @@ public sealed class MediaControl
 
     private void WatchSessions()
     {
-        foreach (var s in Sessions())
+        var sessions = Sessions();
+        lock (gate)
+        {
+            foreach (var id in watched.Keys.Where(id => !sessions.Any(s => s.SourceAppUserModelId == id)).ToList())
+            {
+                var old = watched[id];
+                old.PlaybackInfoChanged -= OnPlaybackInfoChanged;
+                pausedByUs.Remove(old);
+                watched.Remove(id);
+                playing.Remove(id);
+            }
+        }
+        foreach (var s in sessions)
         {
             lock (gate)
             {
                 // Один и тот же плеер может прийти новым объектом: подписываемся на каждый новый.
                 if (watched.TryGetValue(s.SourceAppUserModelId, out var known) && ReferenceEquals(known, s)) continue;
+                if (known != null) known.PlaybackInfoChanged -= OnPlaybackInfoChanged;
                 watched[s.SourceAppUserModelId] = s;
                 playing[s.SourceAppUserModelId] = IsPlaying(s);
             }
@@ -122,6 +153,7 @@ public sealed class MediaControl
         bool was;
         lock (gate)
         {
+            if (!watched.TryGetValue(s.SourceAppUserModelId, out var current) || !ReferenceEquals(current, s)) return;
             was = playing.TryGetValue(s.SourceAppUserModelId, out var p) && p;
             playing[s.SourceAppUserModelId] = now;
             // Пользователь сам включил то, что мы ставили на паузу: больше не наше.
