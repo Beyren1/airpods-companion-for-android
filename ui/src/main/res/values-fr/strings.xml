@@ -168,6 +168,8 @@
     <string name="info_direct_blocked">Android sur ce téléphone ne l’autorise pas</string>
     <string name="info_direct_unknown">Pas encore vérifié : connectez vos écouteurs</string>
     <string name="setting_noise_button">Bouton de contrôle du bruit</string>
+    <string name="noise_cycle_pair">Garder uniquement Réduction du bruit et Transparence</string>
+    <string name="noise_cycle_requested">Modification des modes du bouton demandée</string>
     <string name="setting_noise_button_cycle">Modes à l’appui du bouton</string>
     <string name="setting_crown">Digital Crown</string>
     <string name="setting_crown_hint">Sens de rotation pour monter le volume</string>

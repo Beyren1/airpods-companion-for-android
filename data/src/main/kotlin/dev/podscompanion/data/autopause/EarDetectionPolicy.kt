@@ -25,6 +25,10 @@ class EarDetectionPolicy(
     private var pausedAtMs: Long? = null
     private var lastActionAtMs = Long.MIN_VALUE / 2
 
+    /** Запрос AudioManager нужен при снятии или пока можно отменить нашу паузу. */
+    fun needsPlaybackState(worn: Boolean?): Boolean =
+        worn != null && (pausedAtMs != null || (!worn && stableWorn == true))
+
     /**
      * @param worn наушники полностью надеты (оба в ушах; у Max — на голове); null — наушников не видно.
      * @param musicPlaying играет ли сейчас музыка на телефоне.

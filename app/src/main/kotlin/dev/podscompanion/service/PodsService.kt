@@ -312,7 +312,7 @@ class PodsService : LifecycleService() {
         }
         if (address == null) return
         val now = SystemClock.elapsedRealtime()
-        val playing = audioManager.isMusicActive
+        val playing = policy.needsPlaybackState(worn) && audioManager.isMusicActive
         when (policy.onUpdate(worn, playing, now)) {
             MediaAction.PAUSE -> {
                 pause = null

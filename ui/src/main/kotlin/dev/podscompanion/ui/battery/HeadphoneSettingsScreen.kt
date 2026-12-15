@@ -344,6 +344,16 @@ private fun SettingsContent(session: AapSessionState.Connected, model: PodsModel
                     ModeCycle(availableModes(model).ifEmpty { ListeningMode.entries - ListeningMode.UNKNOWN }, cycle) { modes ->
                         send(AapCommand.SetModeCycle(modes))
                     }
+                    // На Max отмеченные пункты могут быть заводской подсказкой без ответа устройства.
+                    if (isMax) {
+                        val context = LocalContext.current
+                        TextButton(onClick = {
+                            send(AapCommand.SetModeCycle(setOf(ListeningMode.NOISE_CANCELLATION, ListeningMode.TRANSPARENCY)))
+                            Toast.makeText(context, R.string.noise_cycle_requested, Toast.LENGTH_SHORT).show()
+                        }) {
+                            Text(stringResource(R.string.noise_cycle_pair))
+                        }
+                    }
                 }
             }
         }

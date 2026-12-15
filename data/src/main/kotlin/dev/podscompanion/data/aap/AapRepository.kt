@@ -13,6 +13,7 @@ import dev.podscompanion.protocol.aap.AapDeviceState
 import dev.podscompanion.protocol.aap.AapEvent
 import dev.podscompanion.protocol.aap.AapParser
 import dev.podscompanion.protocol.aap.AapStreams
+import dev.podscompanion.protocol.aap.ListeningMode
 import dev.podscompanion.protocol.aap.ModeRequest
 import dev.podscompanion.protocol.aap.Opcode
 import dev.podscompanion.protocol.aap.ControlId
@@ -143,11 +144,15 @@ class AapRepository @Inject constructor(
      * Режим шумоподавления сразу показывается на экране и повторяется, пока наушники его не подтвердят
      * (см. [ModeRequest]); остальные настройки обновятся ответным уведомлением наушников.
      */
-    fun send(address: String, command: AapCommand) {
+    fun send(address: String, command: AapCommand, automatic: Boolean = false) {
         val session = state.value.sessions.firstOrNull { it.address == address } ?: return
         val link = link(address)
         if (command is AapCommand.SetListeningMode) {
-            link.mode.request(command.mode, SystemClock.elapsedRealtime())
+            if (automatic && session !is AapSessionState.Connected) return
+            if (!link.mode.request(command.mode, SystemClock.elapsedRealtime(), automatic)) {
+                log.add("${session.deviceName}: сохраняю ручной выбор режима")
+                return
+            }
             link.wake.trySend(Unit)
         }
         log.add("${session.deviceName}: ${command.label}")
@@ -240,7 +245,11 @@ class AapRepository @Inject constructor(
                 send(AapSessionState.Connected(target.name, address, method, next))
             }
             val failure = try {
-                merge(client.connect(target.device, commands).map { Step.Io(it) }, modeTicks(link)).collect { step ->
+                val connection = client.connect(target.device, commands) { packet ->
+                    val change = AapParser.parse(packet) as? AapEvent.ListeningModeChanged
+                    change == null || link.mode.allowWrite(change.mode, SystemClock.elapsedRealtime())
+                }
+                merge(connection.map { Step.Io(it) }, modeTicks(link)).collect { step ->
                     val io = (step as? Step.Io)?.io
                     if (io == null) {
                         // Пока соединение устанавливается, команда и так ждёт в очереди: повторы не тратим.
@@ -268,8 +277,10 @@ class AapRepository @Inject constructor(
                             // Настройку показываем сразу после отправки, не дожидаясь ответа:
                             // некоторые наушники подтверждают её только через несколько секунд.
                             val event = AapParser.parse(io.data)
-                            if (event.isSetting()) {
-                                device = device.apply(event!!)
+                            // Выбранный режим уже отображает ModeRequest.shown. Отправка не
+                            // подтверждает режим и не должна заменять последний ответ наушников.
+                            if (event is AapEvent.ControlChanged || event is AapEvent.ConversationalAwarenessChanged) {
+                                device = device.apply(event)
                                 publish()
                             }
                         }
@@ -315,7 +326,12 @@ class AapRepository @Inject constructor(
                             }
                             if (event is AapEvent.DeviceInfo) log.add("${target.name}: ${event.label()}")
                             else log.add("← ${Hex.encode(io.data)}" + (event?.let { " · ${it.label()}" } ?: ""))
-                            if (event is AapEvent.ListeningModeChanged) link.mode.onReported(event.mode)
+                            if (event is AapEvent.ListeningModeChanged) {
+                                if (event.mode == ListeningMode.UNKNOWN) return@collect
+                                if (link.mode.onReported(event.mode, SystemClock.elapsedRealtime())) {
+                                    log.add("${target.name}: приоритет наушников, ${event.mode}")
+                                }
+                            }
                             if (event != null) device = device.apply(event)
                             publish()
                         }
@@ -341,9 +357,6 @@ class AapRepository @Inject constructor(
             withTimeoutOrNull(delayMs) { retryRequests.first() }
         }
     }
-
-    private fun AapEvent?.isSetting(): Boolean =
-        this is AapEvent.ControlChanged || this is AapEvent.ListeningModeChanged || this is AapEvent.ConversationalAwarenessChanged
 
     private fun AapEvent.label(): String = when (this) {
         is AapEvent.Battery -> "заряд " + components.joinToString { "${it.component}=${it.percent}%" + if (it.charging) "⚡" else "" }

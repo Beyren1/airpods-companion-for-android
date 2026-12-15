@@ -18,7 +18,6 @@ import dagger.hilt.android.AndroidEntryPoint
 import dev.podscompanion.bluetooth.route.AudioRoute
 import dev.podscompanion.data.settings.SettingsRepository
 import dev.podscompanion.data.settings.ThemeMode
-import kotlinx.coroutines.flow.Flow
 import dev.podscompanion.service.PodsService
 import dev.podscompanion.ui.PodsNavHost
 import dev.podscompanion.ui.permissions.ScanPermissions
@@ -27,6 +26,7 @@ import dev.podscompanion.ui.theme.AppTheme
 import dev.podscompanion.ui.theme.PodsCompanionTheme
 import dev.podscompanion.ui.theme.isDark
 import javax.inject.Inject
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch

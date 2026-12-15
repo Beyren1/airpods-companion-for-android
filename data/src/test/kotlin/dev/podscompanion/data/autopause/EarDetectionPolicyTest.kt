@@ -114,4 +114,18 @@ class EarDetectionPolicyTest {
         assertThat(policy.withinWindow(1_000, 180_999)).isTrue()
         assertThat(policy.withinWindow(1_000, 181_000)).isFalse()
     }
+
+    @Test
+    fun `повторные пакеты без автопаузы не требуют опроса Android`() {
+        assertThat(policy.needsPlaybackState(true)).isFalse()
+        policy.onUpdate(true, false, 0)
+        assertThat(policy.needsPlaybackState(true)).isFalse()
+        assertThat(policy.needsPlaybackState(false)).isTrue()
+        policy.onUpdate(false, true, 1_000)
+        assertThat(policy.needsPlaybackState(false)).isTrue()
+        assertThat(policy.needsPlaybackState(true)).isTrue()
+        policy.onUpdate(false, false, 181_000)
+        assertThat(policy.needsPlaybackState(false)).isFalse()
+        assertThat(policy.needsPlaybackState(true)).isFalse()
+    }
 }

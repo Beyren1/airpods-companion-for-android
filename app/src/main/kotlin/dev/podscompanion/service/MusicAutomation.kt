@@ -211,7 +211,7 @@ internal class MusicAutomation(
             val mode = switcher.onPlaying(pkg, rules) ?: return@forEach
             if (!supports(session, mode)) return@forEach
             log.add("режим для ${media.appLabel(pkg)}: $mode · ${session.deviceName}")
-            aap.send(session.address, AapCommand.SetListeningMode(mode))
+            aap.send(session.address, AapCommand.SetListeningMode(mode), automatic = true)
         }
     }
 

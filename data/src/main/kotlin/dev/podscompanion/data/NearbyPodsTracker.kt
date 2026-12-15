@@ -1,5 +1,6 @@
 package dev.podscompanion.data
 
+import dev.podscompanion.protocol.advertising.PodState
 import dev.podscompanion.protocol.advertising.PodsModel
 import kotlin.math.abs
 
@@ -184,11 +185,15 @@ class NearbyPodsTracker(
             }
         }
         return latest.copy(
-            left = if (latest.left.battery == source.left.battery) latest.left else latest.left.copy(battery = source.left.battery),
-            right = if (latest.right.battery == source.right.battery) latest.right else latest.right.copy(battery = source.right.battery),
+            left = latest.left.withBatteryFrom(source.left),
+            right = latest.right.withBatteryFrom(source.right),
             rawByAddress = device.byAddress.toMap(),
         )
     }
+
+    private fun PodState.withBatteryFrom(source: PodState): PodState =
+        if (battery == source.battery && charging == source.charging) this
+        else copy(battery = source.battery, charging = source.charging)
 
     /**
      * Наушники рядом, похожие на подключённые по имени. Если имя общее («AirPods») и подходят

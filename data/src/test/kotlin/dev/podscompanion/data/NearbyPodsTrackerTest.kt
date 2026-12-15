@@ -245,4 +245,15 @@ class NearbyPodsTrackerTest {
         assertThat(before.sameDisplayAs(after(999))).isTrue()
         assertThat(before.sameDisplayAs(after(1_000))).isFalse()
     }
+
+    @Test
+    fun `индикатор зарядки берём вместе с процентами, а положение из нового пакета`() {
+        val full = status(PodsModel.AIRPODS_PRO_2, -60, 90, 90)
+        packet("A", full.copy(left = full.left.copy(charging = true, inEar = false)), 0)
+        packet("B", status(PodsModel.AIRPODS_PRO_2, -55, 60, 60), 100)
+        val left = tracker.snapshot(100, listOf("AirPods Pro"), listOf(96)).primary?.left
+        assertThat(left?.battery?.percent).isEqualTo(90)
+        assertThat(left?.charging).isTrue()
+        assertThat(left?.inEar).isTrue()
+    }
 }

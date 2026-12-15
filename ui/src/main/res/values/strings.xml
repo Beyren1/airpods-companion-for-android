@@ -168,6 +168,8 @@
     <string name="info_direct_blocked">Android on this phone does not allow it</string>
     <string name="info_direct_unknown">Not checked yet: connect your headphones</string>
     <string name="setting_noise_button">Noise control button</string>
+    <string name="noise_cycle_pair">Use only Noise Cancellation and Transparency</string>
+    <string name="noise_cycle_requested">Mode cycle change requested</string>
     <string name="setting_noise_button_cycle">Modes on button press</string>
     <string name="setting_crown">Digital Crown</string>
     <string name="setting_crown_hint">Which way to turn it for louder</string>

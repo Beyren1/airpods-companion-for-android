@@ -170,6 +170,8 @@
     <string name="info_direct_blocked">Android на этом телефоне его не даёт</string>
     <string name="info_direct_unknown">Пока не проверено: подключите наушники</string>
     <string name="setting_noise_button">Кнопка шумоподавления</string>
+    <string name="noise_cycle_pair">Оставить только шумоподавление и прозрачность</string>
+    <string name="noise_cycle_requested">Запрошено изменение режимов кнопки</string>
     <string name="setting_noise_button_cycle">Режимы по нажатию кнопки</string>
     <string name="setting_crown">Digital Crown</string>
     <string name="setting_crown_hint">Куда крутить, чтобы стало громче</string>
