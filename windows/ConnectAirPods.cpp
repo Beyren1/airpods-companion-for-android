@@ -133,15 +133,32 @@ static int connectAudio(const wstring& query) {
     return message(L"Windows пока не подтвердила подключение. Освободите наушники на телефоне и повторите.", 4);
 }
 
+#ifdef AIRPODS_MAX_ONLY
+static constexpr wchar_t defaultQuery[] = L"AirPods Max";
+#else
+static constexpr wchar_t defaultQuery[] = L"AirPods";
+#endif
+
 int wmain(int argc, wchar_t** argv) {
     if (argc == 2 && wstring(argv[1]) == L"--self-test") {
         std::vector<Target> pairs{{L"Headphones (AirPods Max)", {}, {}}, {L"AirPods Pro", {}, {}}};
+        std::vector<Target> mixed{{L"Наушники (AirPods)", {}, {}},
+                                  {L"Наушники (AirPods Pro - Find My)", {}, {}}};
+        if (choose(mixed, defaultQuery) != -1) return 6;
+        mixed.push_back({L"Наушники (AirPods Max (Owner))", {}, {}});
+#ifdef AIRPODS_MAX_ONLY
+        if (choose(mixed, defaultQuery) != 2) return 7;
+#else
+        if (choose(mixed, defaultQuery) != -1) return 7;
+#endif
+        mixed.push_back({L"Other AirPods Max", {}, {}});
+        if (choose(mixed, defaultQuery) != -1) return 8;
         return choose(pairs, L"AirPods") == -1 && choose(pairs, L"MAX") == 0 &&
                choose(pairs, L"pro") == 1 && choose(pairs, L"") == -1 && choose(pairs, L"other") == -1 ? 0 : 5;
     }
     if (argc > 2) return message(L"Заключите имя устройства в кавычки.", 2);
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 1;
-    const int result = connectAudio(argc == 2 ? argv[1] : L"AirPods");
+    const int result = connectAudio(argc == 2 ? argv[1] : defaultQuery);
     CoUninitialize();
     return result;
 }

@@ -9,4 +9,8 @@ cd /d "%~dp0"
 cl /nologo /std:c++17 /EHsc /W4 /O2 /MT /utf-8 /DUNICODE /D_UNICODE ConnectAirPods.cpp ole32.lib user32.lib uuid.lib /link /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup
 if errorlevel 1 exit /b 1
 start "" /wait ConnectAirPods.exe --self-test
+if errorlevel 1 exit /b 1
+cl /nologo /std:c++17 /EHsc /W4 /O2 /MT /utf-8 /DUNICODE /D_UNICODE /DAIRPODS_MAX_ONLY /Fe:ConnectAirPodsMax.exe ConnectAirPods.cpp ole32.lib user32.lib uuid.lib /link /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup
+if errorlevel 1 exit /b 1
+start "" /wait ConnectAirPodsMax.exe --self-test
 exit /b %errorlevel%
