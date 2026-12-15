@@ -49,7 +49,6 @@ class NearbyPodsTracker(
     data class KnownPair(val modelId: Int, val colorCode: Int)
 
     private class Device(
-        val addresses: MutableSet<String>,
         var fingerprint: PairFingerprint,
         var status: PodsStatus,
         var seenAtMs: Long,
@@ -58,7 +57,7 @@ class NearbyPodsTracker(
         /** Время последних пакетов: из них считаем, как часто наушники шлют advertising. */
         val packetTimes: ArrayDeque<Long> = ArrayDeque(),
         /** Последний пакет с каждого адреса, для отладки. */
-        val byAddress: LinkedHashMap<String, PodsStatus> = LinkedHashMap(),
+        val byAddress: LinkedHashMap<String, String> = LinkedHashMap(),
         /** Последние пакеты пары: из них выбираем достоверный заряд (один адрес шлёт то 100, то 70). */
         val recent: ArrayDeque<PodsStatus> = ArrayDeque(),
     ) {
@@ -82,19 +81,17 @@ class NearbyPodsTracker(
     fun onPacket(address: String, fingerprint: PairFingerprint, status: PodsStatus, nowMs: Long) {
         val device = devices.firstOrNull { it.fingerprint.matches(fingerprint) }
         if (device == null) {
-            devices += Device(mutableSetOf(address), fingerprint, status, nowMs, status.rssi).apply {
+            devices += Device(fingerprint, status, nowMs, status.rssi).apply {
                 addPacket(nowMs)
                 remember(status)
-                byAddress[address] = status
+                byAddress[address] = status.rawHex
             }
         } else {
             device.addPacket(nowMs)
             device.remember(status)
             device.byAddress.remove(address)
-            device.byAddress[address] = status
-            device.addresses += address
-            if (device.addresses.size > MAX_ADDRESSES) device.addresses.remove(device.addresses.first())
-            device.byAddress.keys.retainAll(device.addresses)
+            device.byAddress[address] = status.rawHex
+            if (device.byAddress.size > MAX_ADDRESSES) device.byAddress.remove(device.byAddress.keys.first())
             device.fingerprint = fingerprint
             device.status = status
             device.seenAtMs = nowMs
@@ -150,21 +147,28 @@ class NearbyPodsTracker(
      */
     private fun display(device: Device, nowMs: Long, batteries: List<Int>): PodsStatus {
         val latest = device.status
-        val fresh = device.recent.filter { nowMs - it.lastSeenMs <= staleAfterMs }.ifEmpty { listOf(latest) }
-        val source = if (batteries.isNotEmpty()) {
-            fresh.minBy { batteryDistance(it, batteries) ?: Int.MAX_VALUE }
-        } else {
-            fresh.maxWith(compareBy<PodsStatus>({ knownCount(it) }, { batterySum(it) }))
+        var source = latest
+        var best = Int.MIN_VALUE
+        for (sample in device.recent) {
+            if (nowMs - sample.lastSeenMs > staleAfterMs) continue
+            val score = if (batteries.isNotEmpty()) {
+                -(batteryDistance(sample, batteries) ?: Int.MAX_VALUE)
+            } else {
+                // Каждый известный наушник важнее любой разницы в сумме процентов.
+                (sample.left.battery?.let { 201 + it.percent } ?: 0) +
+                    (sample.right.battery?.let { 201 + it.percent } ?: 0)
+            }
+            if (score > best) {
+                best = score
+                source = sample
+            }
         }
         return latest.copy(
-            left = latest.left.copy(battery = source.left.battery, charging = source.left.charging),
-            right = latest.right.copy(battery = source.right.battery, charging = source.right.charging),
-            rawByAddress = device.byAddress.mapValues { it.value.rawHex },
+            left = if (latest.left.battery == source.left.battery) latest.left else latest.left.copy(battery = source.left.battery),
+            right = if (latest.right.battery == source.right.battery) latest.right else latest.right.copy(battery = source.right.battery),
+            rawByAddress = device.byAddress.toMap(),
         )
     }
-
-    private fun knownCount(s: PodsStatus) = listOfNotNull(s.left.battery, s.right.battery).size
-    private fun batterySum(s: PodsStatus) = listOfNotNull(s.left.battery, s.right.battery).sumOf { it.percent }
 
     /**
      * Наушники рядом, похожие на подключённые по имени. Если имя общее («AirPods») и подходят
@@ -208,10 +212,15 @@ class NearbyPodsTracker(
 
     /** Насколько заряд в рекламе далёк от заряда, сообщённого телефону; null — сравнить не с чем. */
     private fun batteryDistance(status: PodsStatus, batteries: List<Int>): Int? {
-        val advertised = listOfNotNull(status.left.battery, status.right.battery, status.primary.battery).map { it.percent }
-        if (advertised.isEmpty()) return null
-        // В рекламе шаг 10 % с округлением вниз: 99 % приходит как 90.
-        return batteries.minOf { real -> advertised.minOf { abs(real / 10 * 10 - it) } }
+        var best = Int.MAX_VALUE
+        for (real in batteries) {
+            val rounded = real / 10 * 10
+            status.left.battery?.let { best = minOf(best, abs(rounded - it.percent)) }
+            status.right.battery?.let { best = minOf(best, abs(rounded - it.percent)) }
+            status.primary.battery?.let { best = minOf(best, abs(rounded - it.percent)) }
+            if (best == 0) return 0
+        }
+        return best.takeUnless { it == Int.MAX_VALUE }
     }
 
     private fun PodsStatus.isWorn() = left.inEar || right.inEar || primary.inEar

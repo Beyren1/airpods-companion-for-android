@@ -57,8 +57,8 @@ object ConnectedFallback {
      */
     fun modelFor(name: String): PodsModel? {
         val models = ConnectedNameMatcher.modelsForName(name)
-        val words = words(name)
-        return models.singleOrNull { words(it.displayName) == words } ?: models.singleOrNull()
+        val words = ConnectedNameMatcher.words(name)
+        return models.singleOrNull { ConnectedNameMatcher.words(it.displayName) == words } ?: models.singleOrNull()
     }
 
     /** Можно ли судить по AAP, надеты ли наушники: у вкладышей нужны оба уха. */
@@ -67,9 +67,6 @@ object ConnectedFallback {
         val stereo = model?.capabilities?.contains(Capability.STEREO_BUDS) ?: (aap.single == null)
         return !stereo || aap.secondaryEar != EarState.UNKNOWN
     }
-
-    private fun words(text: String): Set<String> =
-        text.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }.toSet()
 
     const val NO_RSSI = -127
 }
