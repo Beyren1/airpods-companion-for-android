@@ -83,12 +83,8 @@ public sealed class DeviceLink : IDisposable
     /// <summary>Наше состояние поменялось: сразу сообщаем остальным.</summary>
     public Task NotifyChangedAsync() => SayHelloAsync(LinkType.Hello);
 
-    /// <summary>
-    /// Перед тем как забрать наушники: если они у телефона или другого ПК, просим отпустить их и сразу
-    /// подключаем сами, не дожидаясь ответа: так быстрее. Просьба нужна, чтобы телефон поставил музыку
-    /// на паузу и не забирал наушники обратно.
-    /// </summary>
-    public void RequestRelease(ulong podsAddress)
+    /// <summary>Запрашиваем отключение и ждём обновлённый список именно от прежних владельцев.</summary>
+    internal async Task RequestReleaseAsync(ulong podsAddress)
     {
         var hash = LinkMessage.HashOf(podsAddress);
         var holders = Peers.Where(p => p.Holding(hash) != null).ToList();
@@ -99,7 +95,34 @@ public sealed class DeviceLink : IDisposable
             log($"прошу {holder.Name} отпустить наушники");
             _ = SendRepeatedAsync(message, new IPEndPoint(holder.Address, LinkMessage.Port));
         }
+
+        // Android шлёт HELLO при смене A2DP. Если пакет потерялся, HI запросит новый снимок.
+        var start = Environment.TickCount64;
+        bool probed = false;
+        while (Environment.TickCount64 - start < 5500 && cts?.IsCancellationRequested == false)
+        {
+            if (ReleaseConfirmed(hash, holders, Peers))
+            {
+                log($"отключение аудио подтверждено через {Environment.TickCount64 - start} мс, жду завершения Bluetooth");
+                await Task.Delay(1000);
+                return;
+            }
+            if (!probed && Environment.TickCount64 - start >= 2500)
+            {
+                probed = true;
+                var query = Message(LinkType.Hi, ownPods());
+                foreach (var holder in holders)
+                    _ = SendAsync(query, new IPEndPoint(holder.Address, LinkMessage.Port));
+            }
+            await Task.Delay(100);
+        }
+        log("нет подтверждения отключения за 5,5 с, пробую подключиться напрямую");
     }
+
+    internal static bool ReleaseConfirmed(string hash, IReadOnlyList<LinkPeer> holders, IReadOnlyList<LinkPeer> current) =>
+        holders.Count > 0 && holders.All(holder => current.Any(peer =>
+            peer.Id == holder.Id && peer.Kind == holder.Kind &&
+            peer.Pods.Any(p => p.Hash == hash && !p.Here) && peer.Holding(hash) == null));
 
     /// <summary>
     /// Включить наушникам режим через телефон: у Windows нет доступа к каналу AAP без драйвера.

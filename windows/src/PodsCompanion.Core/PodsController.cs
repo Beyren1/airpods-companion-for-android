@@ -31,9 +31,6 @@ public sealed record PodsSnapshot(
 /// </summary>
 public sealed class PodsController : IDisposable
 {
-    /// <summary>Сколько ждать, пока наушники подключатся к ПК после команды.</summary>
-    private static readonly TimeSpan ConnectWait = TimeSpan.FromSeconds(10);
-
     private readonly AdvertisementScanner scanner = new();
     private readonly PairedHeadphones paired = new();
     private readonly MediaControl media = new();
@@ -196,20 +193,19 @@ public sealed class PodsController : IDisposable
         try
         {
             Log($"забрать на ПК ({reason}): {pods.Name}");
-            // Телефон (или другой ПК) отпускает наушники и заранее ставит музыку на паузу.
-            link.RequestRelease(pods.Address);
-            int sent = await Task.Run(() => BluetoothAudioControl.Connect(pods.AddressHex, pods.Name, Log));
-            Log($"команда подключения отправлена {sent} звуковым устройствам");
-            bool ok = sent > 0 && await WaitConnectedAsync(pods.Address, TimeSpan.FromSeconds(4));
-            if (!ok && !paired.Current.Any(p => p.Address == pods.Address && p.Connected))
-            {
-                // Иногда Windows пропускает первую команду (например, наушники ещё отключались от телефона).
-                Log("не подключились — пробую ещё раз");
-                sent = await Task.Run(() => BluetoothAudioControl.Connect(pods.AddressHex, pods.Name, Log));
-                ok = await WaitConnectedAsync(pods.Address, sent > 0 ? ConnectWait : TimeSpan.FromSeconds(1));
-            }
-            ok |= paired.Current.Any(p => p.Address == pods.Address && p.Connected);
-            Log(ok ? "наушники подключились к ПК" : "наушники не подключились");
+            var selected = Settings.SelectedAddress;
+            bool ok = await Reconnect.RunAsync(
+                () => link.RequestReleaseAsync(pods.Address),
+                () => paired.Current.Any(p => p.Address == pods.Address && p.Connected),
+                () => !disposed && !micInUse && Settings.SelectedAddress == selected &&
+                    paired.Current.Any(p => p.Address == pods.Address),
+                () => Task.Run(() => BluetoothAudioControl.Connect(pods.AddressHex, pods.Name, Log)),
+                timeout => WaitConnectedAsync(pods.Address, timeout),
+                Log);
+            if (disposed) return false;
+            Log(ok ? "наушники подключились к ПК" :
+                link.PhoneHolds(pods.Address) ? "связь с ПК не установлена, по последним данным наушники у телефона" :
+                "Windows не подтвердила подключение. Откройте Параметры → Bluetooth и устройства → AirPods → Подключить");
             if (ok) ResetPlayback();
             return ok;
         }
