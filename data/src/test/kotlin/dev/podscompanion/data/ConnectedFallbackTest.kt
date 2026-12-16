@@ -1,6 +1,7 @@
 package dev.podscompanion.data
 
 import com.google.common.truth.Truth.assertThat
+import dev.podscompanion.data.media.ConnectionLaunch
 import dev.podscompanion.protocol.aap.AapBattery
 import dev.podscompanion.protocol.aap.AapDeviceState
 import dev.podscompanion.protocol.aap.BatteryComponent
@@ -9,6 +10,38 @@ import dev.podscompanion.protocol.advertising.PodsModel
 import org.junit.jupiter.api.Test
 
 class ConnectedFallbackTest {
+
+    @Test
+    fun `один запуск на новое подключение и только со свежим состоянием тех же Max`() {
+        val max = ConnectedFallback.status("AirPods Max", null, AapDeviceState(primaryEar = EarState.IN_EAR), 40)
+            .copy(audioAddress = "A")
+        val launch = ConnectionLaunch()
+        assertThat(launch.arm("A", 30, false, true, null)).isFalse()
+        assertThat(launch.arm("A", 30, false, false, "music")).isFalse()
+        assertThat(launch.arm("A", 30, false, true, "music")).isTrue()
+        assertThat(launch.takeIfWorn(max.copy(audioAddress = "B"))).isNull()
+        assertThat(launch.takeIfWorn(max.copy(lastSeenMs = 29))).isNull()
+        assertThat(launch.takeIfWorn(max.copy(primary = max.primary.copy(inEar = false)))).isNull()
+        assertThat(launch.takeIfWorn(max)?.player).isEqualTo("music")
+        assertThat(launch.takeIfWorn(max)).isNull()
+        assertThat(launch.arm("A", 100, false, true, "music")).isTrue()
+        assertThat(launch.takeIfWorn(max.copy(lastSeenMs = 120))?.manual).isFalse()
+    }
+
+    @Test
+    fun `ручная передача важнее A2DP а запуск видео отменяет ожидающий запрос`() {
+        val max = ConnectedFallback.status("AirPods Max", null, AapDeviceState(primaryEar = EarState.IN_EAR), 40)
+            .copy(audioAddress = "A")
+        val launch = ConnectionLaunch()
+        assertThat(launch.arm("A", 10, true, false, "music")).isTrue()
+        assertThat(launch.arm("A", 20, false, true, "music")).isFalse()
+        assertThat(launch.takeIfWorn(max)?.manual).isTrue()
+        assertThat(launch.arm("A", 22, false, true, "music")).isFalse()
+        launch.cancel()
+        assertThat(launch.arm("A", 30, false, true, "music")).isTrue()
+        launch.cancel()
+        assertThat(launch.takeIfWorn(max)).isNull()
+    }
 
     @Test
     fun `имя AirPods Pro — первое поколение, а не Pro 2`() {

@@ -34,6 +34,9 @@ public sealed class EarPolicy
         };
     }
 
-    /// <summary>Наушники ушли к другому устройству: начинаем отслеживать заново.</summary>
+    /// <summary>Ждём нового пакета той же пары. Старое «надеты» больше недействительно.</summary>
+    public void OnConnectionChange(bool pausedByUs) => fullyWorn = pausedByUs ? false : null;
+
+    /// <summary>Другая пара или явная передача устройства.</summary>
     public void Reset() => fullyWorn = null;
 }

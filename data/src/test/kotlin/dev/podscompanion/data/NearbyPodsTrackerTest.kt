@@ -256,4 +256,26 @@ class NearbyPodsTrackerTest {
         assertThat(left?.charging).isTrue()
         assertThat(left?.inEar).isTrue()
     }
+
+    @Test
+    fun `два сигнала одинаковых Max без ключа не разрешают запуск по уровню сигнала`() {
+        val worn = status(PodsModel.AIRPODS_MAX_USB_C, -51)
+        val off = worn.copy(primary = worn.primary.copy(inEar = false), rssi = -67)
+        packet("A", off, 0)
+        packet("B", worn, 5_000)
+        val names = listOf("AirPods Max")
+        assertThat(tracker.snapshot(6_000, names).primary?.earKnown).isFalse()
+        assertThat(tracker.snapshot(15_001, names).primary?.earKnown).isTrue()
+        packet("A", off.copy(colorCode = 4), 16_000)
+        assertThat(tracker.snapshot(16_000, names).primary?.earKnown).isFalse()
+    }
+
+    @Test
+    fun delayedPacketCannotUndoRemoval() {
+        val worn = status(PodsModel.AIRPODS_MAX_USB_C, -51)
+        val off = worn.copy(primary = worn.primary.copy(inEar = false))
+        packet("MAX", off, 7_000)
+        packet("MAX", worn, 5_000)
+        assertThat(tracker.snapshot(8_000, listOf("AirPods Max")).primary?.primary?.inEar).isFalse()
+    }
 }

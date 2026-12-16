@@ -61,8 +61,6 @@
                     <TextBox x:Name="Code" IsReadOnly="True" FontFamily="Consolas" FontSize="20" HorizontalContentAlignment="Center" Margin="0,8,0,0"/>
                 </StackPanel>
             </Expander>
-            <CheckBox x:Name="AutoTakeOverBox" Click="OnSettingClick" />
-            <TextBlock x:Name="AutoTakeOverHint" Opacity="0.6" FontSize="12" Margin="28,0,0,6" />
             <CheckBox x:Name="AutoPauseBox" Click="OnSettingClick" Margin="0,2,0,0" />
             <CheckBox x:Name="PauseOnDisconnectBox" Click="OnSettingClick" Margin="0,6,0,0" />
             <CheckBox x:Name="StartWithWindowsBox" Click="OnStartWithWindowsClick" Margin="0,6,0,0" />

@@ -17,7 +17,6 @@ class EarDetectionPolicy(
     private val confirmationsToResume: Int = 1,
     /** После паузы/продолжения столько миллисекунд не реагируем на обратное: гасит «эхо» от запоздавших пакетов. */
     private val cooldownMs: Long = 3_000,
-    private val resumeWindowMs: Long = 3 * 60_000L,
 ) {
     private var stableWorn: Boolean? = null
     private var candidate: Boolean? = null
@@ -38,12 +37,11 @@ class EarDetectionPolicy(
      */
     fun onUpdate(worn: Boolean?, musicPlaying: Boolean, nowMs: Long, singleHeadset: Boolean = false): MediaAction? {
         if (worn == null) {
-            reset()
+            onGap()
             return null
         }
         val pausedAt = pausedAtMs
-        if (pausedAt != null && (!withinWindow(pausedAt, nowMs) ||
-                (musicPlaying && (worn || nowMs - pausedAt >= cooldownMs)))) {
+        if (pausedAt != null && musicPlaying && (worn || nowMs - pausedAt >= cooldownMs)) {
             // Первые пакеты после Pause могут прийти до остановки плеера.
             pausedAtMs = null
         }
@@ -54,9 +52,8 @@ class EarDetectionPolicy(
         candidateCount++
         val needed = if (worn) confirmationsToResume else confirmationsToPause
         if (candidateCount < needed || worn == stableWorn) return null
-        // У Max повторное снятие сразу после Play не может быть эхом второго наушника.
-        // Для продолжения оставляем защиту от случайных срабатываний датчика.
-        if ((worn || !singleHeadset) && nowMs - lastActionAtMs < cooldownMs) return null
+        // У Max нет второго наушника. Дребезг при надевании отсекает задержка перед Play.
+        if (!singleHeadset && nowMs - lastActionAtMs < cooldownMs) return null
 
         val previous = stableWorn
         stableWorn = worn
@@ -77,13 +74,23 @@ class EarDetectionPolicy(
         }
     }
 
+    /** Датчик снова показал снятие до отправки Play. Ждём реального надевания. */
+    fun cancelPendingResume() {
+        stableWorn = false
+        candidate = null
+        candidateCount = 0
+        pausedAtMs = lastActionAtMs
+    }
+
     /** Пауза не была отправлена или её нельзя отменять. Состояние надевания сохраняем. */
     fun forgetPause() {
         pausedAtMs = null
     }
 
-    /** Проверяется ещё раз после ожидания Bluetooth, в том числе после сна телефона. */
-    fun withinWindow(pausedAt: Long, nowMs: Long): Boolean = nowMs - pausedAt in 0 until resumeWindowMs
+    /** Сохраняем только собственную паузу. Адрес сверяет сервис до следующего события. */
+    fun onGap() {
+        if (!hasPause) reset()
+    }
 
     /** Пользователь сам нажал play/выключил настройку: забываем, что пауза была наша. */
     fun reset() {

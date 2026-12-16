@@ -1,5 +1,7 @@
 package dev.podscompanion.data.media
 
+import dev.podscompanion.data.PodsStatus
+import dev.podscompanion.data.readyForPlayback
 import dev.podscompanion.protocol.aap.ListeningMode
 
 /**
@@ -26,18 +28,17 @@ class SmartResume(
     }
 }
 
-/**
- * Режим шумоподавления под приложение: когда начинает играть другое приложение, для которого
- * выбран режим, включаем его. При смене приложения или его правила. Если пользователь сам поменял режим,
- * пауза и продолжение в том же приложении его не перебьют.
- */
+/** Применяем правило на каждом старте, но не при смене названия трека или ручной смене режима. */
 class AppModeSwitcher {
     private var lastPackage: String? = null
     private var lastRule: ListeningMode? = null
 
     /** [playingPackage] — что играет сейчас (null — ничего). Возвращает режим, который пора включить. */
     fun onPlaying(playingPackage: String?, rules: Map<String, ListeningMode>): ListeningMode? {
-        if (playingPackage == null) return null
+        if (playingPackage == null) {
+            reset()
+            return null
+        }
         val rule = rules[playingPackage]
         if (playingPackage == lastPackage && rule == lastRule) return null
         lastPackage = playingPackage
@@ -63,4 +64,30 @@ object AppModeRulesCodec {
             ?: return@mapNotNull null
         pkg to mode
     }.toMap()
+}
+
+/** Один запрос на подключение. Ручная передача имеет приоритет над событием A2DP. */
+class ConnectionLaunch {
+    data class Request(val address: String, val since: Long, val player: String, val manual: Boolean)
+    private var pending: Request? = null
+    private var manualAddress: String? = null
+
+    fun arm(address: String, since: Long, manual: Boolean, enabled: Boolean, player: String?): Boolean {
+        if (player.isNullOrBlank() || (!manual && (!enabled || manualAddress == address))) return false
+        manualAddress = address.takeIf { manual }
+        pending = Request(address, since, player, manual)
+        return true
+    }
+
+    fun takeIfWorn(pods: PodsStatus?): Request? {
+        val request = pending ?: return null
+        if (pods?.readyForPlayback(request.address, request.since) != true) return null
+        pending = null
+        return request
+    }
+
+    fun cancel() {
+        pending = null
+        manualAddress = null
+    }
 }

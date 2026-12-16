@@ -9,8 +9,6 @@ public sealed class AppSettings
     public string LinkCode { get; set; } =
         System.Security.Cryptography.RandomNumberGenerator.GetString("ABCDEFGHJKLMNPQRSTUVWXYZ23456789", 16);
 
-    public bool AutoTakeOver { get; set; } = true;
-
     /// <summary>Пауза, когда наушник сняли, и продолжение, когда надели обратно.</summary>
     public bool AutoPause { get; set; } = true;
 

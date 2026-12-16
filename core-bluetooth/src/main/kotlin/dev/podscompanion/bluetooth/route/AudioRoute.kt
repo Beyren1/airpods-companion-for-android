@@ -55,7 +55,7 @@ class AudioRoute @Inject constructor(
     private val audioManager = context.getSystemService(AudioManager::class.java)
 
     /**
-     * Сейчас звук идёт в [device]? Android показывает приложениям только активное устройство A2DP.
+     * Виден ли [device] среди выходов A2DP? Для Play требуется отдельное подтверждение маршрута.
      * Адрес у приложений бывает скрыт, тогда сравниваем по имени.
      */
     @SuppressLint("MissingPermission")
@@ -103,10 +103,14 @@ class AudioRoute @Inject constructor(
         }
     }
 
-    enum class Output { PODS, PHONE_OR_UNKNOWN, OTHER }
+    enum class Output { PODS, PHONE, UNKNOWN, OTHER }
 
     /** Play разрешён только при однозначном совпадении. Pause допустима и при переходе на динамик. */
     fun isMediaOutput(address: String): Boolean = mediaOutput(address) == Output.PODS
+
+    /** До Android 13 список подключённых устройств не подтверждает маршрут воспроизведения. */
+    fun confirmedForPlayback(address: String): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && isMediaOutput(address)
 
     fun mediaOutput(address: String): Output = runCatching {
         if (address == releasingAddress) return Output.OTHER
@@ -124,14 +128,15 @@ class AudioRoute @Inject constructor(
             bluetooth.singleOrNull()
         }
         when {
-            output == null || output.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER ||
-                output.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> Output.PHONE_OR_UNKNOWN
+            output == null -> Output.UNKNOWN
+            output.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER ||
+                output.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> Output.PHONE
             output.type != AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> Output.OTHER
-            output.address.isNullOrBlank() -> Output.PHONE_OR_UNKNOWN
+            output.address.isNullOrBlank() -> Output.UNKNOWN
             output.address.equals(address, ignoreCase = true) -> Output.PODS
             else -> Output.OTHER
         }
-    }.getOrDefault(Output.PHONE_OR_UNKNOWN)
+    }.getOrDefault(Output.UNKNOWN)
 
     private val mediaAttributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_MEDIA)

@@ -23,11 +23,29 @@ public class ParserTests
     }
 
     [Fact]
-    public void LongPauseExpires()
+    public void SamePairCanResumeAfterHoursButAnotherPairCannot()
     {
-        Assert.True(PodsCompanion.Core.PodsController.WithinWindow(5, 180004));
-        Assert.False(PodsCompanion.Core.PodsController.WithinWindow(5, 180005));
-        Assert.False(PodsCompanion.Core.PodsController.WithinWindow(5, 4));
+        var on = Parse("07 19 01 1F 20 2B 0A 80 04 56 44 6D 43 28 CB 88 F3 EE EA 7D 1C 82 BE C6 F4 1E B7");
+        var off = on with { Left = on.Left with { InEar = false }, Right = on.Right with { InEar = false } };
+        var tracker = new NearbyTracker();
+        var policy = new EarPolicy();
+        var now = DateTime.UtcNow;
+        var models = new HashSet<PodsModel> { on.Model! };
+        Assert.Equal(EarAction.None, policy.OnMessage(on));
+        Assert.Equal(EarAction.Pause, policy.OnMessage(off));
+        tracker.OnPacket(1, off, -55, now);
+        policy.OnConnectionChange(pausedByUs: true);
+        var later = now.AddHours(8);
+        Assert.Null(tracker.Best(models, later));
+        policy.OnConnectionChange(pausedByUs: true);
+        tracker.OnPacket(1, on, -55, later);
+        Assert.Equal(EarAction.Resume, policy.OnMessage(tracker.Best(models, later)!.Message));
+        Assert.Equal(EarAction.Pause, policy.OnMessage(off));
+        policy.OnConnectionChange(pausedByUs: false);
+        Assert.Equal(EarAction.None, policy.OnMessage(on));
+        Assert.Equal(EarAction.Pause, policy.OnMessage(off));
+        policy.Reset();
+        Assert.Equal(EarAction.None, policy.OnMessage(on));
     }
 
     private static ProximityPairingMessage Parse(string hex) =>
@@ -95,6 +113,10 @@ public class ParserTests
     public void NameMatcher_IgnoresOtherDevices()
     {
         Assert.False(NameMatcher.LooksLikePods("Logitech Mouse"));
+        Assert.False(NameMatcher.LooksLikePods("Pixel Buds Pro 2"));
+        Assert.False(NameMatcher.LooksLikePods("JBL Charge 4"));
+        Assert.False(NameMatcher.LooksLikePods("Car Audio 3"));
+        Assert.True(NameMatcher.LooksLikePods("Beats Studio Buds+"));
     }
 
     [Fact]
@@ -120,6 +142,21 @@ public class ParserTests
         t.OnPacket(2, msg, -50, now - TimeSpan.FromSeconds(30));
         t.OnPacket(3, msg, -90, now);
         Assert.Equal(1UL, t.Best(max, now)?.Address);
+        Assert.Equal(1UL, t.Best(max, now, forPlayback: true)?.Address);
+    }
+
+    [Fact]
+    public void TwoMaxAdvertisementsCannotTriggerPlaybackBySignalStrength()
+    {
+        var msg = Parse("07 19 01 1F 20 2B 0A 80 04 56 44 6D 43 28 CB 88 F3 EE EA 7D 1C 82 BE C6 F4 1E B7");
+        var max = new HashSet<PodsModel> { msg.Model! };
+        var tracker = new NearbyTracker();
+        var now = DateTime.UtcNow;
+        tracker.OnPacket(1, msg, -70, now);
+        tracker.OnPacket(2, msg, -44, now.AddSeconds(5));
+        Assert.Equal(2UL, tracker.Best(max, now.AddSeconds(6))?.Address);
+        Assert.Null(tracker.Best(max, now.AddSeconds(6), forPlayback: true));
+        Assert.Equal(2UL, tracker.Best(max, now.AddSeconds(21), forPlayback: true)?.Address);
     }
 
     [Fact]

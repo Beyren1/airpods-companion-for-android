@@ -65,7 +65,7 @@ import dev.podscompanion.protocol.aap.ListeningMode
 import dev.podscompanion.ui.R
 
 /** Какую функцию включить, когда пользователь вернётся из настроек с доступом к уведомлениям. */
-private enum class Pending { CARD, AUTO_LAUNCH, APP_MODES, SMART_RESUME }
+private enum class Pending { CARD, AUTO_LAUNCH, APP_MODES, SMART_RESUME, PLAYER }
 
 /**
  * Вкладка «Музыка»: что играет сейчас, доступ к плеерам, карточка текущего трека, автозапуск плеера,
@@ -87,6 +87,7 @@ fun MusicSettingsScreen(viewModel: MusicViewModel, onBack: (() -> Unit)? = null)
 
     fun enable(feature: Pending) {
         when (feature) {
+            Pending.PLAYER -> pickPlayer = true
             Pending.CARD -> viewModel.setNowPlayingCard(true)
             Pending.AUTO_LAUNCH -> {
                 viewModel.setAutoLaunch(true)
@@ -189,15 +190,14 @@ fun MusicSettingsScreen(viewModel: MusicViewModel, onBack: (() -> Unit)? = null)
                         enabled = settings.backgroundEnabled,
                     )
                 }
-                if (settings.autoLaunch) {
-                    row {
-                        NavRow(
-                            stringResource(R.string.music_player_title), { pickPlayer = true },
-                            icon = Icons.Filled.LibraryMusic,
-                            description = settings.autoLaunchPackage?.let { pkg -> players.firstOrNull { it.packageName == pkg }?.label ?: pkg }
-                                ?: stringResource(R.string.music_player_none),
-                        )
-                    }
+                row {
+                    NavRow(
+                        stringResource(R.string.music_player_title),
+                        { if (access) pickPlayer = true else requestAccess(Pending.PLAYER) },
+                        icon = Icons.Filled.LibraryMusic,
+                        description = settings.autoLaunchPackage?.let { pkg -> players.firstOrNull { it.packageName == pkg }?.label ?: pkg }
+                            ?: stringResource(R.string.music_player_none),
+                    )
                 }
             }
 
@@ -239,14 +239,7 @@ fun MusicSettingsScreen(viewModel: MusicViewModel, onBack: (() -> Unit)? = null)
                     }
                 }
                 row {
-                    // Доступ к уведомлениям не нужен: начало звука система сообщает и так.
-                    SwitchRow(
-                        stringResource(R.string.music_switch_title), settings.autoSwitch,
-                        viewModel::setAutoSwitch,
-                        icon = Icons.Filled.Devices,
-                        description = stringResource(R.string.music_switch_description),
-                        enabled = settings.backgroundEnabled,
-                    )
+                    InfoRow(stringResource(R.string.music_switch_title), stringResource(R.string.music_switch_description))
                 }
             }
 

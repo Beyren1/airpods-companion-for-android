@@ -48,4 +48,13 @@ class ConnectedNameMatcherTest {
         assertThat(ConnectedNameMatcher.modelsForName(name)).isEqualTo(expected)
         assertThat(expected).contains(PodsModel.AIRPODS_MAX_USB_C)
     }
+    @Test
+    fun commonWordsAreNotEvidenceOfAirPods() {
+        listOf("Pixel Buds Pro 2", "Galaxy Buds2 Pro", "JBL Charge 4", "Car Audio 3").forEach {
+            assertThat(ConnectedNameMatcher.modelsForName(it)).isEmpty()
+        }
+        PodsModel.entries.forEach {
+            assertThat(ConnectedNameMatcher.modelsForName(it.displayName)).contains(it)
+        }
+    }
 }

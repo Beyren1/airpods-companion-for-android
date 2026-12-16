@@ -8,7 +8,7 @@ package dev.podscompanion.protocol.aap
  * и экран прыгал назад. Теперь:
  * - пока запрос жив, экран показывает выбранный режим ([shown]);
  * - при молчании повторяем ручную команду до [maxAttempts] раз. Автоправило отправляем один раз;
- * - изменение на самих наушниках отменяет повторы и временно блокирует автоправила;
+ * - изменение на самих наушниках отменяет повторы до нового запуска или изменения правила;
  * - после переподключения команда повторяется, если выбор свежее [ttlMs];
  * - наушники так и не согласились (например, шумоподавление с одним наушником) — запрос
  *   снимается, и экран показывает то, что сообщили наушники.
@@ -36,13 +36,18 @@ class ModeRequest(
     @get:Synchronized
     val pending: ListeningMode? get() = mode
 
-    /** Автоправило не может заменить свежий выбор пользователя или ожидающую ручную команду. */
+    /** Новый старт плеера или изменение его правила имеют приоритет над более ранним нажатием. */
     @Synchronized
-    fun request(mode: ListeningMode, nowMs: Long, automatic: Boolean = false): Boolean {
-        if (automatic && (this.mode != null && !this.automatic ||
+    fun request(
+        mode: ListeningMode,
+        nowMs: Long,
+        automatic: Boolean = false,
+        newPlaybackRule: Boolean = false,
+    ): Boolean {
+        if (automatic && !newPlaybackRule && (this.mode != null && !this.automatic ||
                 manualAt?.let { nowMs - it < manualPriorityMs } == true)) return false
         if (!automatic) manualAt = nowMs
-        superseded = if (!automatic && lastWrittenAt != null) this.mode else null
+        superseded = if ((!automatic || newPlaybackRule) && lastWrittenAt != null) this.mode else null
         this.mode = mode
         this.automatic = automatic
         createdAtMs = nowMs

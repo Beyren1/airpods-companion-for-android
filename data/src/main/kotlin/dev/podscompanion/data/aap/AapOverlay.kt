@@ -1,6 +1,7 @@
 package dev.podscompanion.data.aap
 
 import dev.podscompanion.data.PodsStatus
+import dev.podscompanion.data.singleHeadset
 import dev.podscompanion.protocol.aap.AapBattery
 import dev.podscompanion.protocol.aap.AapDeviceState
 import dev.podscompanion.protocol.aap.EarState
@@ -60,6 +61,7 @@ object AapOverlay {
             caseBattery = aap.case?.let { BatteryLevel(it.percent) } ?: status.caseBattery,
             caseCharging = aap.case?.charging ?: status.caseCharging,
             caseBatteryRemembered = if (aap.case != null) false else status.caseBatteryRemembered,
+            earKnown = status.earKnown || (aap.earKnown && (status.singleHeadset || secondaryEar != EarState.UNKNOWN)),
             aap = aap,
         )
     }

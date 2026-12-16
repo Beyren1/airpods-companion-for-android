@@ -148,12 +148,12 @@ class AapRepository @Inject constructor(
      * Режим шумоподавления сразу показывается на экране и повторяется, пока наушники его не подтвердят
      * (см. [ModeRequest]); остальные настройки обновятся ответным уведомлением наушников.
      */
-    fun send(address: String, command: AapCommand, automatic: Boolean = false) {
+    fun send(address: String, command: AapCommand, playbackRule: Boolean = false) {
         val session = state.value.sessions.firstOrNull { it.address == address } ?: return
         val link = link(address)
         if (command is AapCommand.SetListeningMode) {
-            if (automatic && session !is AapSessionState.Connected) return
-            if (!link.mode.request(command.mode, SystemClock.elapsedRealtime(), automatic)) {
+            if (playbackRule && session !is AapSessionState.Connected) return
+            if (!link.mode.request(command.mode, SystemClock.elapsedRealtime(), automatic = playbackRule, newPlaybackRule = playbackRule)) {
                 log.add("${session.deviceName}: сохраняю ручной выбор режима")
                 return
             }

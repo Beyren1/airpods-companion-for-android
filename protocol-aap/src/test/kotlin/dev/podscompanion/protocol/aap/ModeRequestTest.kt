@@ -128,4 +128,16 @@ class ModeRequestTest {
         assertThat(request.request(ListeningMode.TRANSPARENCY, 200)).isTrue()
         assertThat(request.allowWrite(ListeningMode.TRANSPARENCY, 201)).isTrue()
     }
+    @Test
+    fun newPlaybackOverridesRecentManualChoiceOnlyOnce() {
+        val request = ModeRequest()
+        request.onReported(ListeningMode.NOISE_CANCELLATION, 0)
+        request.onReported(ListeningMode.TRANSPARENCY, 100)
+        val anc = ListeningMode.NOISE_CANCELLATION
+        assertThat(request.request(anc, 200, automatic = true, newPlaybackRule = true)).isTrue()
+        assertThat(request.allowWrite(anc, 210)).isTrue()
+        request.onReported(ListeningMode.TRANSPARENCY, 400)
+        assertThat(request.pending).isNull()
+        assertThat(request.due(1200)).isNull()
+    }
 }

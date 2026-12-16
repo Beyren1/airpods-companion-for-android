@@ -27,8 +27,6 @@ public partial class FlyoutWindow : Window
     {
         this.controller = controller;
         InitializeComponent();
-        AutoTakeOverBox.Content = Strings.AutoTakeOver;
-        AutoTakeOverHint.Text = Strings.AutoTakeOverHint;
         AutoPauseBox.Content = Strings.AutoPause;
         PauseOnDisconnectBox.Content = Strings.PauseOnDisconnect;
         StartWithWindowsBox.Content = Strings.StartWithWindows;
@@ -222,7 +220,6 @@ public partial class FlyoutWindow : Window
     private void RenderSettings(PodsSnapshot s)
     {
         var settings = controller.Settings;
-        AutoTakeOverBox.IsChecked = settings.AutoTakeOver;
         AutoPauseBox.IsChecked = settings.AutoPause;
         PauseOnDisconnectBox.IsChecked = settings.PauseOnDisconnect;
         StartWithWindowsBox.IsChecked = Startup.Enabled;
@@ -287,7 +284,6 @@ public partial class FlyoutWindow : Window
     private void OnSettingClick(object sender, RoutedEventArgs e)
     {
         var settings = controller.Settings;
-        settings.AutoTakeOver = AutoTakeOverBox.IsChecked == true;
         if (settings.AutoPause != (AutoPauseBox.IsChecked == true)) controller.ResetPlayback();
         settings.AutoPause = AutoPauseBox.IsChecked == true;
         settings.PauseOnDisconnect = PauseOnDisconnectBox.IsChecked == true;

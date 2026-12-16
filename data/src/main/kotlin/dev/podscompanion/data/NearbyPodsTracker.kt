@@ -82,6 +82,9 @@ class NearbyPodsTracker(
         /** Последние пакеты пары: из них выбираем достоверный заряд (один адрес шлёт то 100, то 70). */
         val recent: ArrayDeque<PodsStatus> = ArrayDeque(),
     ) {
+        // Два свежих адреса без ключа могут принадлежать разным Max одинакового цвета.
+        var previousAddressSeenMs: Long? = null
+
         fun addPacket(nowMs: Long) {
             packetTimes.addLast(nowMs)
             if (packetTimes.size > INTERVAL_WINDOW) packetTimes.removeFirst()
@@ -108,6 +111,10 @@ class NearbyPodsTracker(
                 byAddress[address] = status.rawHex
             }
         } else {
+            if (nowMs < device.seenAtMs) return
+            if (status.singleHeadset && device.byAddress.keys.lastOrNull() != address) {
+                device.previousAddressSeenMs = device.seenAtMs
+            }
             device.addPacket(nowMs)
             device.remember(status)
             device.byAddress.remove(address)
@@ -156,6 +163,13 @@ class NearbyPodsTracker(
             .map { display(it, nowMs, emptyList()) }
         val status = main?.let { display(it, nowMs, if (it === connected) connectedBatteries else emptyList()) }
             ?.copy(connected = main === connected, packetIntervalMs = main.averageIntervalMs())
+        if (main != null && status != null && status.connected && status.singleHeadset && status.owner == null) {
+            val changedAddress = main.previousAddressSeenMs?.let { nowMs - it <= staleAfterMs } == true
+            val models = ConnectedNameMatcher.knownModels(connectedNames.orEmpty())
+            val ambiguous = devices.any { it !== main && it.fingerprint.owner == null && it.status.model in models }
+            // Оставляем карточку, но ждём однозначного сигнала либо прямого ответа AAP.
+            if (changedAddress || ambiguous) return NearbyPods(status.copy(earKnown = false), others)
+        }
         return NearbyPods(status, others)
     }
 

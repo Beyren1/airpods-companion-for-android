@@ -10,6 +10,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.media.AudioPlaybackConfiguration
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -72,7 +74,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Фоновый сервис: держит уведомление с зарядом и делает автопаузу.
@@ -114,7 +118,6 @@ class PodsService : LifecycleService() {
     private lateinit var audioManager: AudioManager
     private lateinit var music: MusicAutomation
     private lateinit var usage: UsageTracking
-    private var autoSwitch: AutoSwitch? = null
     private var pcLink: PcLink? = null
     private lateinit var offHeadAudio: OffHeadAudio
 
@@ -130,7 +133,7 @@ class PodsService : LifecycleService() {
     private var settings = AppSettings()
 
     /** Без доступа к сессиям сохраняем прежнее управление системной кнопкой. */
-    private data class Pause(val at: Long, val player: MediaRepository.LocalPlayer?)
+    private data class Pause(val player: MediaRepository.LocalPlayer?)
     private var pause: Pause? = null
     private var trackedAddress: String? = null
     private var resumeJob: Job? = null
@@ -142,11 +145,39 @@ class PodsService : LifecycleService() {
         policy.reset()
     }
 
+    /** Фиксируем начало видео, даже если его успели остановить между пакетами BLE. */
+    private var playing = false
+    private val playbackCallback = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>) {
+            val active = configs.any { it.audioAttributes.usage == AudioAttributes.USAGE_MEDIA ||
+                it.audioAttributes.usage == AudioAttributes.USAGE_GAME }
+            if (active && !playing) {
+                policy.forgetPause()
+                pause = null
+                resumeJob?.cancel()
+                music.onOtherPlayback()
+            }
+            playing = active
+        }
+    }
+
+    private fun hasResume(address: String): Boolean {
+        if (trackedAddress != address) return false
+        if (resumeJob?.isActive == true) return true
+        val saved = pause ?: return false
+        val player = saved.player ?: return true
+        if (mediaRepository.stillPaused(player)) return true
+        // Плеер закрыт. На новом подключении можно запустить выбранное приложение.
+        pause = null
+        policy.forgetPause()
+        return false
+    }
+
     private fun canPlay(address: String, connectedAt: Long = 0L): Boolean {
         val status = latestStatus.value ?: return false
         return settings.backgroundEnabled && status.readyForPlayback(address, connectedAt) &&
             audioManager.mode == AudioManager.MODE_NORMAL && !audioManager.isMusicActive &&
-            audioRoute.isMediaOutput(address) && !mediaRepository.anyPlaying()
+            audioRoute.confirmedForPlayback(address) && !mediaRepository.anyPlaying()
     }
 
     /** Подключили/отключили Bluetooth-наушники: меняем частоту скана. */
@@ -197,14 +228,15 @@ class PodsService : LifecycleService() {
         lifecycleScope.launch { idleWatchdog() }
         headGestures.run(lifecycleScope)
         lifecycleScope.launch { publishSnapshots() }
-        music = MusicAutomation(this, mediaRepository, aapRepository, connectedAudio, autoPauseLog, ::canPlay) { settings }
+        music = MusicAutomation(
+            this, mediaRepository, aapRepository, connectedAudio, autoPauseLog, ::canPlay,
+            ::hasResume, podsTakeOver, { latestStatus.value }, ::resetPlayback,
+        ) { settings }
         music.run(lifecycleScope, settingsRepository.settings)
         usage = UsageTracking(audioManager, connectedAudio, aapRepository, usageStore) { latestNearby }
         usage.run(lifecycleScope)
-        autoSwitch = AutoSwitch(audioManager, connectedAudio, podsTakeOver, aapLog, { settings }, { latestNearby }, mediaRepository, ::canPlay, { it.isWorn }, ::startScan) {
-            deviceLink.peers.value.firstOrNull { pc -> pc.pods.any { it.here && it.inCall } }?.name
-        }
-            .also { it.run(lifecycleScope) }
+        playing = audioManager.isMusicActive
+        audioManager.registerAudioPlaybackCallback(playbackCallback, null)
         lifecycleScope.launch {
             // Наушники у ПК, а к телефону ничего не подключено: уведомление с кнопкой «Забрать».
             combine(deviceLink.peers, connectedAudio.devices()) { peers, devices ->
@@ -267,7 +299,7 @@ class PodsService : LifecycleService() {
         }
         runCatching { unregisterReceiver(wakeReceiver) }
         runCatching { audioManager.unregisterAudioDeviceCallback(audioDeviceCallback) }
-        autoSwitch?.stop()
+        runCatching { audioManager.unregisterAudioPlaybackCallback(playbackCallback) }
         pcLink?.stop()
         super.onDestroy()
     }
@@ -304,7 +336,7 @@ class PodsService : LifecycleService() {
                 .onEach {
                     latestNearby = listOfNotNull(it.primary) + it.others
                     // Свои наушники рядом, но подключены к другому устройству (ПК): скан не усыпляем,
-                    // иначе автопереключение на телефон их не увидит.
+                    // чтобы их можно было забрать вручную.
                     if (it.others.any { pods -> pods.owner != null }) lastActivityMs = SystemClock.elapsedRealtime()
                 }
                 .map { it.primary }
@@ -363,16 +395,20 @@ class PodsService : LifecycleService() {
             previousStatus?.audioAddress == status.audioAddress && previousStatus?.isWorn == true) {
             music.cancelLaunchFor(status.audioAddress)
         }
+        music.onStatus(status)
         if (!settings.autoPause || !settings.backgroundEnabled) return
 
         // Без рекламы и без уха из AAP флаги «в ухе» пустые: по ним музыку не трогаем.
         val address = status?.takeIf { it.connected && it.earKnown }?.audioAddress
-        if (address != trackedAddress) {
+        if (address != null && address != trackedAddress) {
             resetPlayback()
             trackedAddress = address
         }
         val worn = status?.takeIf { address != null }?.isWorn
-        if (worn != true) resumeJob?.cancel()
+        if (worn != true && resumeJob?.isActive == true) {
+            if (pause != null) policy.cancelPendingResume()
+            resumeJob?.cancel()
+        }
         val name = status?.model?.displayName
         if (worn != lastWorn || name != lastLoggedName) {
             lastWorn = worn
@@ -385,7 +421,11 @@ class PodsService : LifecycleService() {
             // Модель в журнале показывает, если решение принималось по чужим наушникам рядом.
             autoPauseLog.add(if (name != null) "$state · $name" else state)
         }
-        if (address == null) return
+        if (address == null) {
+            // Отсутствие пакетов и разрыв A2DP сами по себе не отменяют нашу паузу.
+            policy.onGap()
+            return
+        }
         val now = SystemClock.elapsedRealtime()
         // Один снимок сессий на событие снятия. При повторном пакете сначала проверяем
         // дешёвый признак активности звука, не запрашивая список играющих приложений дважды.
@@ -404,9 +444,9 @@ class PodsService : LifecycleService() {
                 if (output == AudioRoute.Output.OTHER) return policy.forgetPause()
                 music.onAutoPause(now)
                 if (player?.requestPause() != true) sendMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE)
-                // Спорный маршрут или приложение без сессии: не запускаем другой плеер.
-                if (output == AudioRoute.Output.PODS && (!known || player != null)) {
-                    pause = Pause(now, player)
+                // Общая кнопка Play допустима только при подтверждённом выводе на ту же пару.
+                if (output == AudioRoute.Output.PODS) {
+                    pause = Pause(player)
                 } else {
                     policy.forgetPause()
                 }
@@ -415,13 +455,23 @@ class PodsService : LifecycleService() {
             }
             MediaAction.RESUME -> {
                 val previous = pause ?: return
-                pause = null
+                music.cancelLaunchFor(address)
                 resumeJob = lifecycleScope.launch {
                     // Отсекаем краткий всплеск датчика. Снятие или смена пары отменяет задачу.
                     delay(500)
                     offHeadAudio.restoreNow(address)
-                    if (!settings.autoPause || !policy.withinWindow(previous.at, SystemClock.elapsedRealtime()) ||
-                        !canPlay(address)) {
+                    if (!isActive) return@launch
+                    // Android может закончить смену выхода позже ответа Bluetooth.
+                    val ready = withTimeoutOrNull(4_000) {
+                        while (settings.autoPause && !canPlay(address)) {
+                            if (audioManager.mode != AudioManager.MODE_NORMAL || audioManager.isMusicActive ||
+                                mediaRepository.anyPlaying()) return@withTimeoutOrNull false
+                            delay(150)
+                        }
+                        settings.autoPause
+                    }
+                    pause = null
+                    if (ready != true || !canPlay(address)) {
                         autoPauseLog.add("→ продолжение отменено: проверьте наушники и вывод звука")
                         return@launch
                     }
@@ -430,14 +480,14 @@ class PodsService : LifecycleService() {
                     if (target != null) {
                         // При закрытии плеера общая кнопка Play запустила бы другое приложение.
                         val rewind = music.rewindForResume(SystemClock.elapsedRealtime())
-                        if (!mediaRepository.resumePaused(target, rewind)) return@launch
+                        if (!mediaRepository.resumePaused(target, rewind, allowed = { canPlay(address) })) return@launch
                     } else {
                         sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY)
                     }
                     autoPauseLog.add("→ продолжение" + (pkg?.let { " · ${mediaRepository.appLabel(it)}" } ?: ""))
                 }
             }
-            null -> if (!policy.hasPause) pause = null
+            null -> if (!policy.hasPause && resumeJob?.isActive != true) pause = null
         }
     }
 
