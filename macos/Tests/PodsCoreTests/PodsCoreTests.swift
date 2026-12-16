@@ -49,4 +49,37 @@ final class PodsCoreTests: XCTestCase {
         XCTAssertEqual(Handoff.destination(["PC", "Pixel"], last: "Pixel"), 1)
         XCTAssertEqual(Handoff.destination(["PC"], last: nil), 0)
     }
+
+    func testPhoneSignalSameBytesAsPhone() {
+        // Тот же пример в PcSignalTest.kt и ParserTests.cs.
+        XCTAssertEqual(PhoneSignal.androidAddress(0x70F94A9D3392), "70:F9:4A:9D:33:92")
+        XCTAssertEqual(PhoneSignal.parseAddress("70-f9-4a-9d-33-92"), 0x70F94A9D3392)
+        let hex = PhoneSignal.payload(address: 0x70F94A9D3392, nonce: 0x1234).map { String(format: "%02X", $0) }.joined()
+        XCTAssertEqual(hex, "504353570101E5D3F5161234")
+    }
+
+    func testLinkMessageSameTextAsPhone() {
+        let text = "PCLINK 1 hello 3f9a12c0 pc e5d3f516:1,0a0b0c0d:0 DESKTOP ASUS"
+        let message = LinkMessage.parse(text)!
+        XCTAssertEqual(message.type, .hello)
+        XCTAssertEqual(message.kind, .pc)
+        XCTAssertEqual(message.pods, [LinkPods(hash: "e5d3f516", here: true), LinkPods(hash: "0a0b0c0d", here: false)])
+        XCTAssertEqual(message.name, "DESKTOP ASUS")
+        XCTAssertEqual(message.encode(), text)
+        XCTAssertEqual(LinkMessage.hash(of: 0x70F94A9D3392), "e5d3f516")
+        XCTAssertNil(LinkMessage.parse("PCLINK 1 jump 1 pc - X"))
+        XCTAssertEqual(LinkMessage(type: .hi, id: "1", kind: .phone, pods: [], name: "Pixel 9").encode(), "PCLINK 1 hi 1 phone - Pixel 9")
+    }
+
+    func testLinkMessageBatteryModeAndCall() {
+        let line = "PCLINK 1 hello 1 phone e5d3f516:1:96:anc,0a0b0c0d:0:80/-/60:- Pixel 9"
+        let message = LinkMessage.parse(line)!
+        XCTAssertEqual(message.pods, [LinkPods(hash: "e5d3f516", here: true, battery: "96", mode: "anc"),
+                                      LinkPods(hash: "0a0b0c0d", here: false, battery: "80/-/60")])
+        XCTAssertEqual(message.encode(), line)
+        XCTAssertEqual(LinkMessage.parse("PCLINK 1 mode 2 pc e5d3f516:0:-:transparency DESKTOP")?.type, .mode)
+        let call = "PCLINK 1 hello 3f9a12c0 pc e5d3f516:2 MacBook Air"
+        XCTAssertEqual(LinkMessage.parse(call)?.pods.first, LinkPods(hash: "e5d3f516", here: true, inCall: true))
+        XCTAssertEqual(LinkMessage.parse(call)?.encode(), call)
+    }
 }

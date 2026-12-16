@@ -111,7 +111,8 @@ final class PodsController: NSObject {
 
     private func attach(_ p: PairedPods) async throws -> Bool {
         for i in 1...3 {
-            guard connected(p) == false else { return connected(p) == true }
+            guard let local = connected(p) else { return false }
+            if local { return true }
             guard !targets(p).contains(where: { $0.holding(p.hash) != nil }) else { return false }
             status = "Подключаю к Mac · \(i)/3"
             _ = paired.connect(p)
@@ -143,12 +144,13 @@ final class PodsController: NSObject {
             if let owner = owners.first {
                 guard owner.holding(p.hash)?.inCall != true else { status = "На устройстве идёт звонок"; return }
                 status = "Жду отключения от \(owner.name)"
+                let requested = Date()
                 link.release(p.hash, from: owner)
                 for _ in 0..<6 {
-                    if try await wait(4, until: { self.response(owner, p, since: owner.lastSeen, here: false) }) { break }
+                    if try await wait(4, until: { self.response(owner, p, since: requested, here: false) }) { break }
                     link.probe(owner)
                 }
-                guard response(owner, p, since: owner.lastSeen, here: false) else {
+                guard response(owner, p, since: requested, here: false) else {
                     status = "\(owner.name) не подтвердил отключение"
                     return
                 }
@@ -177,6 +179,8 @@ final class PodsController: NSObject {
                   connected(p) == true else { status = "Нет подтверждения · оставляю на Mac"; return }
             guard try await detach(p) else { return }
             status = "Передаю на \(peer.name)"
+            try await Task.sleep(nanoseconds: 600_000_000)
+            guard connected(p) == false else { status = "Mac не подтвердил отключение"; return }
             let sent = Date()
             link.give(p, to: peer)
             for _ in 0..<8 {

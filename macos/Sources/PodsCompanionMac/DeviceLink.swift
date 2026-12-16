@@ -48,7 +48,7 @@ final class DeviceLink {
 
     /// Телефон или другой компьютер просит отпустить наушники с этим хэшем.
     var onRelease: ((String) -> Void)?
-    /// Телефон отдаёт наушники компьютеру (кнопка «⇄» в виджете).
+    /// Телефон или ПК отдаёт наушники компьютеру (кнопка «⇄» в виджете).
     var onGive: ((String) -> Void)?
 
 
@@ -130,9 +130,9 @@ final class DeviceLink {
     }
 
     private func sayHello(_ type: LinkMessage.MessageType) {
+        guard configured else { return }
         let message = message(type, ownPods())
         for target in targets() { send(message, to: target) }
-
     }
 
     /// Просьбы шлём трижды (0, 150, 400 мс): в Wi-Fi один пакет иногда теряется. Повтор безопасен.

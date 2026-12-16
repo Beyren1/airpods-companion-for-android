@@ -2,7 +2,7 @@ import Foundation
 import IOBluetooth
 import PodsCore
 
-/// Сопряжённые с Mac наушники Apple/Beats (по имени) и подключены ли они сейчас.
+/// Сопряжённые с Mac наушники AirPods (по имени) и подключены ли они сейчас.
 struct PairedPods {
     let device: IOBluetoothDevice
     let address: UInt64
@@ -12,8 +12,7 @@ struct PairedPods {
     var hash: String { LinkMessage.hash(of: address) }
 }
 
-/// Список сопряжённых наушников через IOBluetooth. Подключение и отключение — те же вызовы, что у
-/// пункта «Подключить» в настройках Bluetooth macOS: openConnection / closeConnection.
+/// Список сопряжённых наушников через IOBluetooth. 
 @MainActor
 final class PairedHeadphones: NSObject {
     private(set) var current: [PairedPods] = []
