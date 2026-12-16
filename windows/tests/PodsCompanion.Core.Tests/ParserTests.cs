@@ -23,7 +23,7 @@ public class ParserTests
     }
 
     [Fact]
-    public void FreshWearAfterHoursCanResumeButDisconnectClearsHistory()
+    public void SamePairCanResumeAfterHoursButAnotherPairCannot()
     {
         var on = Parse("07 19 01 1F 20 2B 0A 80 04 56 44 6D 43 28 CB 88 F3 EE EA 7D 1C 82 BE C6 F4 1E B7");
         var off = on with { Left = on.Left with { InEar = false }, Right = on.Right with { InEar = false } };
@@ -34,10 +34,15 @@ public class ParserTests
         Assert.Equal(EarAction.None, policy.OnMessage(on));
         Assert.Equal(EarAction.Pause, policy.OnMessage(off));
         tracker.OnPacket(1, off, -55, now);
+        policy.OnConnectionChange(pausedByUs: true);
         var later = now.AddHours(8);
         Assert.Null(tracker.Best(models, later));
+        policy.OnConnectionChange(pausedByUs: true);
         tracker.OnPacket(1, on, -55, later);
         Assert.Equal(EarAction.Resume, policy.OnMessage(tracker.Best(models, later)!.Message));
+        Assert.Equal(EarAction.Pause, policy.OnMessage(off));
+        policy.OnConnectionChange(pausedByUs: false);
+        Assert.Equal(EarAction.None, policy.OnMessage(on));
         Assert.Equal(EarAction.Pause, policy.OnMessage(off));
         policy.Reset();
         Assert.Equal(EarAction.None, policy.OnMessage(on));

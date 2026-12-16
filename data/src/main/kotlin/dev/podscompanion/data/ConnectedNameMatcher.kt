@@ -35,6 +35,7 @@ object ConnectedNameMatcher {
     }
 
     private fun match(name: Set<String>): Set<PodsModel> {
+        if (name.none { it in BRANDS }) return emptySet()
         val scored = catalog.map { (model, tokens) -> model to tokens.count { it in name } }
         val best = scored.maxOf { it.second }
         if (best == 0) return emptySet()
@@ -57,6 +58,7 @@ object ConnectedNameMatcher {
         return candidates.distinct().filter { it in connected }.singleOrNull()
     }
 
+    private val BRANDS = setOf("airpods", "beats", "powerbeats", "powerbeats3", "beatsx")
     private val LINE_WORDS = setOf("pro", "max")
 
     // «AirPods Pro 2 (USB-C)» → [airpods, pro, 2, usb, c]

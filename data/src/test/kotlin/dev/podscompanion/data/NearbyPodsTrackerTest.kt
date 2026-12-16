@@ -256,4 +256,12 @@ class NearbyPodsTrackerTest {
         assertThat(left?.charging).isTrue()
         assertThat(left?.inEar).isTrue()
     }
+    @Test
+    fun delayedPacketCannotUndoRemoval() {
+        val worn = status(PodsModel.AIRPODS_MAX_USB_C, -51)
+        val off = worn.copy(primary = worn.primary.copy(inEar = false))
+        packet("MAX", off, 7_000)
+        packet("MAX", worn, 5_000)
+        assertThat(tracker.snapshot(8_000, listOf("AirPods Max")).primary?.primary?.inEar).isFalse()
+    }
 }

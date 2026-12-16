@@ -41,20 +41,19 @@ data class AppSettings(
     /** Карточка с текущим треком на главном экране и в окне кейса. */
     val nowPlayingCard: Boolean = false,
     /** Наушники подключились — включить музыку в [autoLaunchPackage]. */
-    val autoLaunch: Boolean = false,
+    val autoLaunch: Boolean = true,
     val autoLaunchPackage: String? = null,
     /** Режим шумоподавления под приложение по правилам [appModeRules]. */
     val appModes: Boolean = false,
     val appModeRules: Map<String, ListeningMode> = emptyMap(),
     /** Сняли наушники больше чем на 2 минуты — при надевании отмотать трек на 5 секунд назад. */
     val smartResume: Boolean = false,
-    /** Включили звук на телефоне, а надетые наушники подключены к другому устройству (ПК) — забрать их. */
+    /** Код ручной передачи наушников между ПК и телефоном. */
     val pcCode: String = "",
-    val autoSwitch: Boolean = true,
     /** Звонок при снятых наушниках — в телефон, надели — обратно в наушники. */
     val callsToPhone: Boolean = false,
     /** Музыка и другой звук при снятых наушниках — в динамик телефона, надели — обратно в наушники. */
-    val mediaToPhone: Boolean = false,
+    val mediaToPhone: Boolean = true,
     /** Подключена машина — звук и звонки в машину, даже если подключены и наушники. */
     val carAudio: Boolean = false,
     /** Адреса устройств, которые пользователь сам отметил как машину. */
@@ -94,15 +93,14 @@ class SettingsRepository @Inject constructor(
                 lowBatteryAlerts = prefs[LOW_BATTERY] ?: true,
                 lowBatteryThreshold = prefs[LOW_BATTERY_THRESHOLD]?.takeIf { it in LOW_BATTERY_THRESHOLDS } ?: 20,
                 nowPlayingCard = prefs[NOW_PLAYING] ?: false,
-                autoLaunch = prefs[AUTO_LAUNCH] ?: false,
+                autoLaunch = prefs[AUTO_LAUNCH] ?: true,
                 autoLaunchPackage = prefs[AUTO_LAUNCH_PACKAGE],
                 appModes = prefs[APP_MODES] ?: false,
                 appModeRules = AppModeRulesCodec.decode(prefs[APP_MODE_RULES].orEmpty()),
                 smartResume = prefs[SMART_RESUME] ?: false,
                 pcCode = prefs[PC_CODE].orEmpty(),
-                autoSwitch = prefs[AUTO_SWITCH] ?: true,
                 callsToPhone = prefs[CALLS_TO_PHONE] ?: false,
-                mediaToPhone = prefs[MEDIA_TO_PHONE] ?: false,
+                mediaToPhone = prefs[MEDIA_TO_PHONE] ?: true,
                 carAudio = prefs[CAR_AUDIO] ?: false,
                 carDevices = prefs[CAR_DEVICES].orEmpty(),
                 notCarDevices = prefs[NOT_CAR_DEVICES].orEmpty(),
@@ -176,10 +174,6 @@ class SettingsRepository @Inject constructor(
 
     suspend fun setPcCode(code: String) { context.settingsStore.edit { it[PC_CODE] = code } }
 
-    suspend fun setAutoSwitch(value: Boolean) {
-        context.settingsStore.edit { it[AUTO_SWITCH] = value }
-    }
-
     suspend fun setCallsToPhone(value: Boolean) {
         context.settingsStore.edit { it[CALLS_TO_PHONE] = value }
     }
@@ -237,7 +231,6 @@ class SettingsRepository @Inject constructor(
         val APP_MODE_RULES = stringSetPreferencesKey("app_mode_rules")
         val SMART_RESUME = booleanPreferencesKey("smart_resume")
         val PC_CODE = stringPreferencesKey("pc_link_code")
-        val AUTO_SWITCH = booleanPreferencesKey("auto_switch")
         val CALLS_TO_PHONE = booleanPreferencesKey("calls_to_phone")
         val MEDIA_TO_PHONE = booleanPreferencesKey("media_to_phone")
         val CAR_AUDIO = booleanPreferencesKey("car_audio")

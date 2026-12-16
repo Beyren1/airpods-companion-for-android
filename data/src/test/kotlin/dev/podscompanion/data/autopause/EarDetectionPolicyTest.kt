@@ -65,10 +65,10 @@ class EarDetectionPolicyTest {
     }
 
     @Test
-    fun `наушники пропали — сброс, после возвращения не продолжаем`() {
+    fun `смена пары сбрасывает сохранённую паузу`() {
         feed(worn = true, playing = true)
         feed(worn = false, playing = true) // пауза
-        feed(worn = null, playing = false)
+        policy.reset()
         assertThat(feed(worn = true, playing = false)).isNull()
     }
 
@@ -83,21 +83,31 @@ class EarDetectionPolicyTest {
     }
 
     @Test
-    fun `запоздалое надевание после сна телефона не запускает музыку`() {
+    fun `автопауза сохраняется восемь часов и продолжается один раз`() {
         policy.onUpdate(true, true, 0)
-        policy.onUpdate(false, true, 1_000)
-        assertThat(policy.onUpdate(true, false, 181_000)).isNull()
-        assertThat(policy.onUpdate(true, false, 185_000)).isNull()
-        assertThat(policy.onUpdate(false, true, 190_000)).isEqualTo(MediaAction.PAUSE)
-        assertThat(policy.onUpdate(true, false, 195_000)).isEqualTo(MediaAction.RESUME)
+        assertThat(policy.onUpdate(false, true, 1_000)).isEqualTo(MediaAction.PAUSE)
+        policy.onUpdate(null, false, 5_000)
+        policy.onGap()
+        assertThat(policy.hasPause).isTrue()
+        assertThat(policy.onUpdate(true, false, 28_801_000)).isEqualTo(MediaAction.RESUME)
+        assertThat(policy.onUpdate(true, false, 28_802_000)).isNull()
     }
 
     @Test
-    fun `пакеты снятых наушников не продлевают окно`() {
+    fun `повторные пакеты снятых наушников не отменяют автопаузу`() {
         policy.onUpdate(true, true, 0)
         policy.onUpdate(false, true, 1_000)
         for (t in 2_000L..200_000L step 1_000L) policy.onUpdate(false, false, t)
-        assertThat(policy.onUpdate(true, false, 201_000)).isNull()
+        assertThat(policy.onUpdate(true, false, 201_000)).isEqualTo(MediaAction.RESUME)
+    }
+
+    @Test
+    fun `видео во время разрыва связи отменяет продолжение даже если видео уже закрыли`() {
+        policy.onUpdate(true, true, 0)
+        policy.onUpdate(false, true, 1_000)
+        policy.onGap()
+        policy.forgetPause()
+        assertThat(policy.onUpdate(true, false, 28_801_000)).isNull()
     }
 
     @Test
@@ -110,9 +120,12 @@ class EarDetectionPolicyTest {
     }
 
     @Test
-    fun `время на восстановление маршрута входит в лимит`() {
-        assertThat(policy.withinWindow(1_000, 180_999)).isTrue()
-        assertThat(policy.withinWindow(1_000, 181_000)).isFalse()
+    fun `активное видео при надевании отменяет прежнюю автопаузу`() {
+        policy.onUpdate(true, true, 0)
+        policy.onUpdate(false, true, 1_000)
+        assertThat(policy.onUpdate(true, true, 3_600_000)).isNull()
+        assertThat(policy.onUpdate(true, false, 3_610_000)).isNull()
+        assertThat(policy.hasPause).isFalse()
     }
 
     @Test
@@ -125,6 +138,8 @@ class EarDetectionPolicyTest {
         assertThat(policy.needsPlaybackState(false)).isTrue()
         assertThat(policy.needsPlaybackState(true)).isTrue()
         policy.onUpdate(false, false, 181_000)
+        assertThat(policy.needsPlaybackState(false)).isTrue()
+        policy.forgetPause()
         assertThat(policy.needsPlaybackState(false)).isFalse()
         assertThat(policy.needsPlaybackState(true)).isFalse()
     }
@@ -132,8 +147,8 @@ class EarDetectionPolicyTest {
     fun `Max сняли сразу после продолжения — повторная пауза без ожидания следующего пакета`() {
         policy.onUpdate(true, true, 0, true)
         assertThat(policy.onUpdate(false, true, 500, true)).isEqualTo(MediaAction.PAUSE)
-        assertThat(policy.onUpdate(true, false, 1_000, true)).isNull()
-        assertThat(policy.onUpdate(true, false, 4_000, true)).isEqualTo(MediaAction.RESUME)
+        assertThat(policy.onUpdate(true, false, 1_000, true)).isEqualTo(MediaAction.RESUME)
+        assertThat(policy.onUpdate(true, false, 4_000, true)).isNull()
         assertThat(policy.onUpdate(false, true, 4_700, true)).isEqualTo(MediaAction.PAUSE)
         assertThat(policy.onUpdate(false, true, 4_800, true)).isNull()
     }

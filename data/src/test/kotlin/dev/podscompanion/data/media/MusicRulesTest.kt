@@ -27,13 +27,13 @@ class MusicRulesTest {
     }
 
     @Test
-    fun `mode switches only when the playing app changes`() {
+    fun `each play reapplies the rule but duplicate playing events do not`() {
         val switcher = AppModeSwitcher()
         val rules = mapOf("podcasts" to ListeningMode.TRANSPARENCY, "music" to ListeningMode.NOISE_CANCELLATION)
         assertThat(switcher.onPlaying("podcasts", rules)).isEqualTo(ListeningMode.TRANSPARENCY)
         assertThat(switcher.onPlaying("podcasts", rules)).isNull()
         assertThat(switcher.onPlaying(null, rules)).isNull()
-        assertThat(switcher.onPlaying("podcasts", rules)).isNull()
+        assertThat(switcher.onPlaying("podcasts", rules)).isEqualTo(ListeningMode.TRANSPARENCY)
         assertThat(switcher.onPlaying("music", rules)).isEqualTo(ListeningMode.NOISE_CANCELLATION)
         assertThat(switcher.onPlaying("video", rules)).isNull()
         switcher.reset()

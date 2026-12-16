@@ -108,6 +108,7 @@ class NearbyPodsTracker(
                 byAddress[address] = status.rawHex
             }
         } else {
+            if (nowMs < device.seenAtMs) return
             device.addPacket(nowMs)
             device.remember(status)
             device.byAddress.remove(address)

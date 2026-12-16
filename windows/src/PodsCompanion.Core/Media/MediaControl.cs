@@ -47,6 +47,8 @@ public sealed class MediaControl : IDisposable
         WatchSessions();
     }
 
+    public bool HasPaused { get { lock (gate) return pausedByUs.Count != 0; } }
+
     /// <summary>Сейчас что-то играет.</summary>
     public bool AnyPlaying
     {

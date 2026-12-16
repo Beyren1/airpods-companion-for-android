@@ -10,6 +10,9 @@ import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import dev.podscompanion.R
 import dev.podscompanion.bluetooth.scan.ConnectedAudioDevice
+import dev.podscompanion.data.PodsStatus
+import dev.podscompanion.data.PodsTakeOver
+import dev.podscompanion.data.media.ConnectionLaunch
 import dev.podscompanion.bluetooth.scan.ConnectedAudioDevices
 import dev.podscompanion.data.ConnectedNameMatcher
 import dev.podscompanion.data.aap.AapRepository
@@ -50,17 +53,25 @@ internal class MusicAutomation(
     private val connectedAudio: ConnectedAudioDevices,
     private val log: AutoPauseLog,
     private val canPlay: (String, Long) -> Boolean,
+    private val hasResume: (String) -> Boolean,
+    private val transfers: PodsTakeOver,
+    private val status: () -> PodsStatus?,
+    private val onTransfer: () -> Unit,
     private val settings: () -> AppSettings,
 ) {
     private val smartResume = SmartResume()
     private val modeSwitchers = mutableMapOf<String, AppModeSwitcher>()
     private val notifications = context.getSystemService(NotificationManager::class.java)
+    private val launches = ConnectionLaunch()
+    private var pendingScope: CoroutineScope? = null
     private var launchJob: Job? = null
     private var launchAddress: String? = null
 
     /** Отменяем даже до старта звука, когда ещё нечего ставить на паузу. */
     fun cancelLaunchFor(address: String?) {
         if (address != null && address == launchAddress) {
+            pendingScope = null
+            launches.cancel()
             launchJob?.cancel()
             launchAddress = null
         }
@@ -69,6 +80,13 @@ internal class MusicAutomation(
     @OptIn(ExperimentalCoroutinesApi::class)
     fun run(scope: CoroutineScope, settingsFlow: Flow<AppSettings>) {
         scope.launch { watchConnections(scope) }
+        scope.launch {
+            transfers.completed.collect { transfer ->
+                if (settings().autoLaunchPackage == null) return@collect
+                onTransfer()
+                schedule(scope, transfer.address, transfer.requestedAt, manual = true)
+            }
+        }
         scope.launch {
             settingsFlow.map { it.appModes }.distinctUntilChanged()
                 .flatMapLatest { enabled ->
@@ -81,7 +99,7 @@ internal class MusicAutomation(
                     }
                     val (pkg, connected, rules) = state
                     modeSwitchers.keys.retainAll(connected.map { it.address }.toSet())
-                    if (pkg != null) applyAppMode(pkg, connected, rules)
+                    if (pkg == null) modeSwitchers.clear() else applyAppMode(pkg, connected, rules)
                 }
         }
     }
@@ -90,7 +108,7 @@ internal class MusicAutomation(
 
     /** Автопауза: наушники сняли. */
     fun onAutoPause(nowMs: Long) {
-        launchJob?.cancel()
+        cancelLaunchFor(launchAddress)
         smartResume.onPaused(nowMs)
     }
 
@@ -108,26 +126,45 @@ internal class MusicAutomation(
             val apple = devices?.filter(::isApple)?.map { it.device.address }?.toSet()
             val previous = known
             if (apple == previous) return@collect
-            launchJob?.cancel()
+            if (launchAddress?.let { it in apple.orEmpty() } != true) cancelLaunchFor(launchAddress)
             known = apple
             if (apple == null) return@collect
             // Первый список после запуска сервиса — то, что уже было подключено: это не новое подключение.
             if (previous == null) return@collect
             val address = (apple - previous).singleOrNull() ?: return@collect
-            val current = settings()
-            val pkg = current.autoLaunchPackage
-            if (!current.autoLaunch || pkg == null) return@collect
-            launchAddress = address
-            launchJob = scope.launch { autoLaunch(pkg, address) }
+            if (!hasResume(address)) schedule(scope, address, SystemClock.elapsedRealtime(), manual = false)
         }
     }
 
-    private suspend fun autoLaunch(pkg: String, address: String) {
+    private fun schedule(scope: CoroutineScope, address: String, since: Long, manual: Boolean) {
+        val current = settings()
+        if (!launches.arm(address, since, manual, current.autoLaunch, current.autoLaunchPackage)) return
+        launchJob?.cancel()
+        launchAddress = address
+        pendingScope = scope
+        onStatus(status())
+    }
+
+    /** Ждём первое подтверждение надевания без опроса Bluetooth в фоне. */
+    fun onStatus(pods: PodsStatus?) {
+        val scope = pendingScope ?: return
+        val request = launches.takeIfWorn(pods) ?: return
+        pendingScope = null
+        launchJob = scope.launch { autoLaunch(request) }
+    }
+
+    fun onOtherPlayback() {
+        cancelLaunchFor(launchAddress)
+    }
+
+    private suspend fun autoLaunch(request: ConnectionLaunch.Request) {
+        val pkg = request.player
+        val address = request.address
         val started = SystemClock.elapsedRealtime()
         fun allowed(): Boolean {
             val current = settings()
-            return current.autoLaunch && current.autoLaunchPackage == pkg &&
-                SystemClock.elapsedRealtime() - started < 30_000 && canPlay(address, started)
+            return (request.manual || current.autoLaunch) && current.autoLaunchPackage == pkg &&
+                !hasResume(address) && SystemClock.elapsedRealtime() - started < 30_000 && canPlay(address, request.since)
         }
         // Ждём, пока звук переключится на наушники, иначе первые секунды сыграют из динамика.
         delay(ROUTE_SETTLE_MS)
@@ -221,7 +258,7 @@ internal class MusicAutomation(
             val mode = switcher.onPlaying(pkg, rules) ?: return@forEach
             if (!supports(session, mode)) return@forEach
             log.add("режим для ${media.appLabel(pkg)}: $mode · ${session.deviceName}")
-            aap.send(session.address, AapCommand.SetListeningMode(mode), automatic = true)
+            aap.send(session.address, AapCommand.SetListeningMode(mode), playbackRule = true)
         }
     }
 

@@ -36,13 +36,18 @@ class ModeRequest(
     @get:Synchronized
     val pending: ListeningMode? get() = mode
 
-    /** Автоправило не может заменить свежий выбор пользователя или ожидающую ручную команду. */
+    /** Новый старт плеера или изменение его правила имеют приоритет над более ранним нажатием. */
     @Synchronized
-    fun request(mode: ListeningMode, nowMs: Long, automatic: Boolean = false): Boolean {
-        if (automatic && (this.mode != null && !this.automatic ||
+    fun request(
+        mode: ListeningMode,
+        nowMs: Long,
+        automatic: Boolean = false,
+        newPlaybackRule: Boolean = false,
+    ): Boolean {
+        if (automatic && !newPlaybackRule && (this.mode != null && !this.automatic ||
                 manualAt?.let { nowMs - it < manualPriorityMs } == true)) return false
         if (!automatic) manualAt = nowMs
-        superseded = if (!automatic && lastWrittenAt != null) this.mode else null
+        superseded = if ((!automatic || newPlaybackRule) && lastWrittenAt != null) this.mode else null
         this.mode = mode
         this.automatic = automatic
         createdAtMs = nowMs

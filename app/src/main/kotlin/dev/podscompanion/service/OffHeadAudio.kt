@@ -3,6 +3,7 @@ package dev.podscompanion.service
 import android.bluetooth.BluetoothDevice
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.Build
 import android.os.SystemClock
 import dev.podscompanion.bluetooth.route.AudioRoute
 import dev.podscompanion.bluetooth.scan.ConnectedAudioDevice
@@ -128,8 +129,7 @@ internal class OffHeadAudio(
 
                 val check = offHead == true && policy.needsRouteCheck(now)
                 val busy = check && audioManager.mode != AudioManager.MODE_NORMAL
-                val active = check && !busy && route.isActive(pods) &&
-                    route.mediaOutput(pods.address) != AudioRoute.Output.OTHER
+                val active = check && !busy && routedTo(pods)
                 val waitingForPause = autoPause && active &&
                     (audioManager.isMusicActive || media.playingLocal() != null)
                 when (policy.onUpdate(offHead, active, busy, now, waitingForPause)) {
@@ -152,7 +152,11 @@ internal class OffHeadAudio(
     private suspend fun tryMoveToPhone(pods: BluetoothDevice) {
         log("перевожу звук в телефон")
         if (route.releaseMedia(::log)) {
-            if (waitFor(SWITCH_WAIT_MS) { !route.isActive(pods) }) {
+            if (waitFor(SWITCH_WAIT_MS) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        route.mediaOutput(pods.address) == AudioRoute.Output.PHONE
+                    } else !route.isActive(pods)
+                }) {
                 setMoved(Moved.RELEASED, pods)
                 log("звук в телефоне")
                 return
@@ -180,13 +184,17 @@ internal class OffHeadAudio(
         clearMoved()
         if (device == null || how == Moved.NONE) return
         // Пока наушники лежали, звук мог уйти в машину или другую колонку: его не отбираем.
-        if (otherBluetoothActive(device) || route.mediaOutput(device.address) == AudioRoute.Output.OTHER) {
+        val output = route.mediaOutput(device.address)
+        if (output == AudioRoute.Output.PODS) return
+        if (output == AudioRoute.Output.OTHER ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && output != AudioRoute.Output.PHONE) ||
+            (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && otherBluetoothActive(device))) {
             log("звук уже на другом выходе — не трогаю")
             return
         }
         log("возвращаю звук в наушники")
         val ok = route.restoreMedia(device, ::log) || route.makeActive(device, ::log)
-        val back = ok && waitFor(SWITCH_WAIT_MS) { route.isActive(device) }
+        val back = ok && waitFor(SWITCH_WAIT_MS) { routedTo(device) }
         log(if (back) "звук в наушниках" else "вернуть не вышло — выберите наушники в окне вывода звука")
     }
 
@@ -194,6 +202,11 @@ internal class OffHeadAudio(
         val address = status?.audioAddress ?: movedDevice?.address ?: return null
         return devices.firstOrNull { it.device.address == address }?.device
     }
+
+    private fun routedTo(pods: BluetoothDevice): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            route.confirmedForPlayback(pods.address)
+        } else route.isActive(pods) && route.mediaOutput(pods.address) != AudioRoute.Output.OTHER
 
     private fun otherBluetoothActive(pods: BluetoothDevice): Boolean =
         audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP } &&

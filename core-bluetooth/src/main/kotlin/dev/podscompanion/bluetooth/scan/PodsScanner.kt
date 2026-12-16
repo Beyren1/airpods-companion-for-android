@@ -81,7 +81,10 @@ class PodsScanner @Inject constructor(
                 lastAppleMs.set(SystemClock.elapsedRealtime())
                 PacketLog.advertising(result.device.address, result.rssi, data)
                 val message = ProximityPairingParser.parse(data) ?: return
-                trySend(AdvertisementEvent(result.device.address, result.rssi, message, SystemClock.elapsedRealtime()))
+                val observed = result.timestampNanos / 1_000_000L
+                val now = SystemClock.elapsedRealtime()
+                if (observed <= 0L || now - observed !in 0L..15_000L) return
+                trySend(AdvertisementEvent(result.device.address, result.rssi, message, observed))
             }
         }
 

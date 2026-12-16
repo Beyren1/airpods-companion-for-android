@@ -366,9 +366,18 @@ public sealed class PodsController : IDisposable
         }
         Log(pods.Connected ? $"{pods.Name} подключены к ПК" : $"{pods.Name} отключены от ПК");
         _ = link.NotifyChangedAsync();
+        lock (earPolicy)
+        {
+            if (tracked == pods.Address)
+            {
+                playbackEpoch++;
+                worn = false;
+                lastPacket = DateTime.UtcNow;
+                earPolicy.OnConnectionChange(media.HasPaused);
+            }
+        }
         if (!pods.Connected)
         {
-            ResetPlayback();
             // Наушники ушли (к телефону или выключились): не даём музыке заиграть из колонок.
             if (Settings.PauseOnDisconnect && media.AnyPlaying && (Settings.SelectedAddress == null || Settings.SelectedAddress == pods.Address))
             {
@@ -411,8 +420,8 @@ public sealed class PodsController : IDisposable
         {
             lock (earPolicy)
             {
-                if (disposed) return;
-                // Пауза живёт до смены пары или отключения. Старые пакеты отсеивает сканер.
+                if (disposed || !paired.Current.Any(p => p.Connected && p.Address == pods.Address)) return;
+                // Пауза живёт до смены пары, ручной передачи или нового воспроизведения. Старые пакеты отсеивает сканер.
                 if (tracked != pods.Address)
                 {
                     ResetPlayback();

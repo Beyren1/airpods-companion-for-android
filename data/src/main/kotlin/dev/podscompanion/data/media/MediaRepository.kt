@@ -145,9 +145,8 @@ class MediaRepository @Inject constructor(
 
     /** Включить музыку в плеере [packageName], если он уже открыт. false — его сессии нет. */
     fun play(packageName: String): Boolean {
-        val controller = controllers().firstOrNull { it.packageName == packageName } ?: return false
-        controller.transportControls.play()
-        return true
+        val controller = controllers().firstOrNull { it.packageName == packageName && it.isLocal() } ?: return false
+        return runCatching { controller.transportControls.play() }.isSuccess
     }
 
     fun isPlaying(packageName: String): Boolean =
@@ -176,7 +175,9 @@ class MediaRepository @Inject constructor(
                                 return
                             }
                             val ok = runCatching {
-                                MediaController(context, browser!!.sessionToken).transportControls.play()
+                                val controller = MediaController(context, browser!!.sessionToken)
+                                check(controller.packageName == packageName && controller.isLocal() && canPlay())
+                                controller.transportControls.play()
                             }.onFailure { Timber.w(it, "browser play") }.isSuccess
                             if (cont.isActive) cont.resume(ok)
                         }
