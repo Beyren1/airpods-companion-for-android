@@ -66,6 +66,8 @@ public sealed class PodsController : IDisposable
     private int modeBusy;
 
     private int busy;
+    private int refreshing;
+    private volatile bool disposed;
     private bool bluetoothOff;
     private DateTime releasedAt = DateTime.MinValue;
     /// <summary>До этого момента не забираем наушники сами: после своей паузы/продолжения или неудачной попытки.</summary>
@@ -125,18 +127,27 @@ public sealed class PodsController : IDisposable
             Log($"медиа недоступны: {e.Message}");
         }
         await discovery;
+        if (disposed) return;
         refreshTimer.Change(TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15));
         micTimer.Change(TimeSpan.Zero, TimeSpan.FromSeconds(2));
     }
 
     private async Task RefreshAsync()
     {
+        if (disposed || Interlocked.Exchange(ref refreshing, 1) != 0) return;
         try
         {
             await paired.RefreshAsync();
-            foreach (var p in paired.Current)
-                lock (gate) lastConnected.TryAdd(p.Address, p.Connected);
-            scanner.Start(active: !paired.Current.Any(p => p.Connected));
+            if (disposed) return;
+            var current = paired.Current;
+            var addresses = current.Select(p => p.Address).ToHashSet();
+            lock (gate)
+            {
+                foreach (var p in current) lastConnected.TryAdd(p.Address, p.Connected);
+                foreach (var old in lastConnected.Keys.Where(a => !addresses.Contains(a)).ToList())
+                    lastConnected.Remove(old);
+            }
+            scanner.Start(active: !current.Any(p => p.Connected));
             bluetoothOff = false;
         }
         catch (Exception e)
@@ -144,7 +155,8 @@ public sealed class PodsController : IDisposable
             bluetoothOff = true;
             Log($"Bluetooth недоступен: {e.Message}");
         }
-        Changed?.Invoke();
+        finally { Volatile.Write(ref refreshing, 0); }
+        if (!disposed) Changed?.Invoke();
     }
 
     public PodsSnapshot Snapshot()
@@ -352,7 +364,7 @@ public sealed class PodsController : IDisposable
 
     private void OnPlaybackStarted(string app)
     {
-        if (!Settings.AutoTakeOver || busy > 0 || micInUse) return;
+        if (disposed || !Settings.AutoTakeOver || busy > 0 || micInUse) return;
         if (DateTime.UtcNow < autoQuietUntil || DateTime.UtcNow - releasedAt < ManualReleaseQuiet) return;
         var snapshot = Snapshot();
         if (snapshot.Pods is not { Connected: false }) return;
@@ -364,6 +376,7 @@ public sealed class PodsController : IDisposable
 
     private void OnConnectionChanged(PairedPods pods)
     {
+        if (disposed) return;
         bool was;
         lock (gate)
         {
@@ -424,11 +437,14 @@ public sealed class PodsController : IDisposable
 
     private void OnPacket()
     {
-        var snapshot = Snapshot();
-        if (Settings.AutoPause && snapshot is { Pods: { Connected: true } pods, Nearby: { } nearby })
+        if (disposed) return;
+        // Для автопаузы не нужны списки телефонов и других ПК из Snapshot.
+        if (Settings.AutoPause && Choose(paired.Current) is { Connected: true } pods &&
+            scanner.Tracker.Best(pods.Models, DateTime.UtcNow) is { } nearby)
         {
             lock (earPolicy)
             {
+                if (disposed) return;
                 if (tracked != pods.Address || nearby.SeenAt - lastPacket > NearbyTracker.StaleAfter)
                 {
                     ResetPlayback();
@@ -467,7 +483,7 @@ public sealed class PodsController : IDisposable
         bool Ready()
         {
             lock (earPolicy)
-                return epoch == playbackEpoch && tracked == pods.Address && worn && Settings.AutoPause &&
+                return !disposed && epoch == playbackEpoch && tracked == pods.Address && worn && Settings.AutoPause &&
                     WithinWindow(pausedAt, Environment.TickCount64) && !micInUse && busy == 0 &&
                     Snapshot() is { Pods: { Connected: true } current, Nearby.Message.Worn: true } &&
                     current.Address == pods.Address && BluetoothAudioControl.IsMediaOutput(pods);
@@ -495,6 +511,12 @@ public sealed class PodsController : IDisposable
 
     public void Dispose()
     {
+        disposed = true;
+        scanner.PacketReceived -= OnPacket;
+        paired.ConnectionChanged -= OnConnectionChanged;
+        media.PlaybackStarted -= OnPlaybackStarted;
+        ResetPlayback();
+        media.Dispose();
         refreshTimer.Dispose();
         micTimer.Dispose();
         link.Dispose();

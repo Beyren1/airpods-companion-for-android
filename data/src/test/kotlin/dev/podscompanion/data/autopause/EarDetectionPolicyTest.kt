@@ -128,4 +128,23 @@ class EarDetectionPolicyTest {
         assertThat(policy.needsPlaybackState(false)).isFalse()
         assertThat(policy.needsPlaybackState(true)).isFalse()
     }
+    @Test
+    fun `Max сняли сразу после продолжения — повторная пауза без ожидания следующего пакета`() {
+        policy.onUpdate(true, true, 0, true)
+        assertThat(policy.onUpdate(false, true, 500, true)).isEqualTo(MediaAction.PAUSE)
+        assertThat(policy.onUpdate(true, false, 1_000, true)).isNull()
+        assertThat(policy.onUpdate(true, false, 4_000, true)).isEqualTo(MediaAction.RESUME)
+        assertThat(policy.onUpdate(false, true, 4_700, true)).isEqualTo(MediaAction.PAUSE)
+        assertThat(policy.onUpdate(false, true, 4_800, true)).isNull()
+    }
+
+    @Test
+    fun `если паузу отменять нельзя то не опрашиваем плееры и не запускаем музыку`() {
+        policy.onUpdate(true, true, 0)
+        policy.onUpdate(false, true, 500)
+        policy.forgetPause()
+        assertThat(policy.needsPlaybackState(false)).isFalse()
+        assertThat(policy.onUpdate(true, false, 4_000)).isNull()
+        assertThat(policy.onUpdate(false, true, 5_000)).isEqualTo(MediaAction.PAUSE)
+    }
 }

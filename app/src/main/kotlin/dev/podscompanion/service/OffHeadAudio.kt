@@ -10,6 +10,7 @@ import dev.podscompanion.bluetooth.scan.ConnectedAudioDevices
 import dev.podscompanion.data.PodsStatus
 import dev.podscompanion.data.aap.AapLog
 import dev.podscompanion.data.isOffHead
+import dev.podscompanion.data.media.MediaRepository
 import dev.podscompanion.data.popup.LiveStatus
 import dev.podscompanion.data.route.MediaRoute
 import dev.podscompanion.data.route.OffHeadMediaPolicy
@@ -41,6 +42,7 @@ internal class OffHeadAudio(
     private val route: AudioRoute,
     private val liveStatus: LiveStatus,
     private val aapLog: AapLog,
+    private val media: MediaRepository,
 ) {
     /** Как увели звук: по этому выбираем, как вернуть. */
     private enum class Moved { NONE, RELEASED }
@@ -67,15 +69,16 @@ internal class OffHeadAudio(
                         old?.earKnown == new?.earKnown && old?.isOffHead == new?.isOffHead
                 },
                 connectedAudio.devices(),
-                settingsFlow.map { it.mediaToPhone }.distinctUntilChanged(),
+                settingsFlow.map { it.mediaToPhone to it.autoPause }.distinctUntilChanged(),
             ) { status, devices, on -> Triple(status, devices, on) }
-                .collectLatest { (status, devices, on) ->
-                    evaluate(status, devices.orEmpty(), on)
+                .collectLatest { (status, devices, options) ->
+                    val (on, autoPause) = options
+                    evaluate(status, devices.orEmpty(), on, autoPause)
                     // Пока наушники сняты, а звук ещё не уведён, проверяем раз в секунду:
                     // задержка снятия и только что подключённые наушники ждут без новых событий.
-                    while (on && (policy.waiting(SystemClock.elapsedRealtime()))) {
+                    while (on && policy.waiting(SystemClock.elapsedRealtime())) {
                         delay(TICK_MS)
-                        evaluate(status, devices.orEmpty(), on)
+                        evaluate(status, devices.orEmpty(), on, autoPause)
                     }
                 }
         }
@@ -93,7 +96,7 @@ internal class OffHeadAudio(
         }
     }
 
-    private suspend fun evaluate(status: PodsStatus?, devices: List<ConnectedAudioDevice>, on: Boolean) =
+    private suspend fun evaluate(status: PodsStatus?, devices: List<ConnectedAudioDevice>, on: Boolean, autoPause: Boolean) =
         withContext(NonCancellable) {
             lock.withLock {
                 if (!on) {
@@ -114,18 +117,22 @@ internal class OffHeadAudio(
                     clearMoved()
                     policy.reset()
                     lastOffHead = null
-                    return@withLock
                 }
+                if (pods == null) return@withLock
+                policy.select(pods.address)
                 val now = SystemClock.elapsedRealtime()
                 val ours = status?.takeIf { it.earKnown && it.connected && it.audioAddress == pods.address }
                 val offHead = ours?.isOffHead
                 if (offHead != null && offHead != lastOffHead) log(if (offHead) "наушники сняты" else "наушники надеты")
                 if (offHead != null) lastOffHead = offHead
 
-                if (offHead == null) return@withLock
-                val active = offHead && !policy.movedByUs && route.isActive(pods)
-                val busy = audioManager.mode != AudioManager.MODE_NORMAL
-                when (policy.onUpdate(offHead, active, busy, now)) {
+                val check = offHead == true && policy.needsRouteCheck(now)
+                val busy = check && audioManager.mode != AudioManager.MODE_NORMAL
+                val active = check && !busy && route.isActive(pods) &&
+                    route.mediaOutput(pods.address) != AudioRoute.Output.OTHER
+                val waitingForPause = autoPause && active &&
+                    (audioManager.isMusicActive || media.playingLocal() != null)
+                when (policy.onUpdate(offHead, active, busy, now, waitingForPause)) {
                     MediaRoute.PHONE -> moveToPhone(pods)
                     MediaRoute.HEADPHONES -> restore()
                     null -> Unit
@@ -173,8 +180,8 @@ internal class OffHeadAudio(
         clearMoved()
         if (device == null || how == Moved.NONE) return
         // Пока наушники лежали, звук мог уйти в машину или другую колонку: его не отбираем.
-        if (otherBluetoothActive(device)) {
-            log("звук уже в другом Bluetooth-устройстве — не трогаю")
+        if (otherBluetoothActive(device) || route.mediaOutput(device.address) == AudioRoute.Output.OTHER) {
+            log("звук уже на другом выходе — не трогаю")
             return
         }
         log("возвращаю звук в наушники")

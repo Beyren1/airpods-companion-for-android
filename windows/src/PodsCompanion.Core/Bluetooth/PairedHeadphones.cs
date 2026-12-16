@@ -21,6 +21,7 @@ public sealed class PairedHeadphones : IDisposable
     /// <summary>Id устройства Windows → адрес: уже известные устройства не открываем заново.</summary>
     private readonly Dictionary<string, ulong> knownIds = [];
     private readonly object gate = new();
+    private bool disposed;
 
     /// <summary>Наушники подключились к ПК или отключились от него (вызывается из потока Bluetooth).</summary>
     public event Action<PairedPods>? ConnectionChanged;
@@ -48,6 +49,7 @@ public sealed class PairedHeadphones : IDisposable
             // дёргает стек Bluetooth, и звук в наушниках прерывается.
             lock (gate)
             {
+                if (disposed) return;
                 if (knownIds.TryGetValue(info.Id, out var known) && devices.ContainsKey(known))
                 {
                     seen.Add(known);
@@ -67,18 +69,25 @@ public sealed class PairedHeadphones : IDisposable
             seen.Add(device.BluetoothAddress);
             lock (gate)
             {
+                if (disposed)
+                {
+                    device.Dispose();
+                    return;
+                }
                 knownIds[info.Id] = device.BluetoothAddress;
                 if (devices.ContainsKey(device.BluetoothAddress))
                 {
                     device.Dispose();
                     continue;
                 }
+                device.ConnectionStatusChanged += OnConnectionStatusChanged;
                 devices[device.BluetoothAddress] = device;
             }
-            device.ConnectionStatusChanged += OnConnectionStatusChanged;
         }
         lock (gate)
         {
+            foreach (var id in knownIds.Keys.Where(id => !seen.Contains(knownIds[id])).ToList())
+                knownIds.Remove(id);
             foreach (var gone in devices.Keys.Where(a => !seen.Contains(a)).ToList())
             {
                 devices[gone].ConnectionStatusChanged -= OnConnectionStatusChanged;
@@ -88,7 +97,16 @@ public sealed class PairedHeadphones : IDisposable
         }
     }
 
-    private void OnConnectionStatusChanged(BluetoothDevice sender, object args) => ConnectionChanged?.Invoke(ToPods(sender));
+    private void OnConnectionStatusChanged(BluetoothDevice sender, object args)
+    {
+        PairedPods pods;
+        lock (gate)
+        {
+            if (disposed || !devices.ContainsValue(sender)) return;
+            pods = ToPods(sender);
+        }
+        ConnectionChanged?.Invoke(pods);
+    }
 
     private static PairedPods ToPods(BluetoothDevice d) =>
         new(d.Name, d.BluetoothAddress, d.ConnectionStatus == BluetoothConnectionStatus.Connected, NameMatcher.ModelsForName(d.Name));
@@ -97,6 +115,8 @@ public sealed class PairedHeadphones : IDisposable
     {
         lock (gate)
         {
+            disposed = true;
+            knownIds.Clear();
             foreach (var d in devices.Values)
             {
                 d.ConnectionStatusChanged -= OnConnectionStatusChanged;

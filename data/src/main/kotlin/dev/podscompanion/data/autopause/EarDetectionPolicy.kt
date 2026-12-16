@@ -25,6 +25,8 @@ class EarDetectionPolicy(
     private var pausedAtMs: Long? = null
     private var lastActionAtMs = Long.MIN_VALUE / 2
 
+    val hasPause: Boolean get() = pausedAtMs != null
+
     /** Запрос AudioManager нужен при снятии или пока можно отменить нашу паузу. */
     fun needsPlaybackState(worn: Boolean?): Boolean =
         worn != null && (pausedAtMs != null || (!worn && stableWorn == true))
@@ -34,7 +36,7 @@ class EarDetectionPolicy(
      * @param musicPlaying играет ли сейчас музыка на телефоне.
      * @param nowMs монотонное время (elapsedRealtime).
      */
-    fun onUpdate(worn: Boolean?, musicPlaying: Boolean, nowMs: Long): MediaAction? {
+    fun onUpdate(worn: Boolean?, musicPlaying: Boolean, nowMs: Long, singleHeadset: Boolean = false): MediaAction? {
         if (worn == null) {
             reset()
             return null
@@ -52,7 +54,9 @@ class EarDetectionPolicy(
         candidateCount++
         val needed = if (worn) confirmationsToResume else confirmationsToPause
         if (candidateCount < needed || worn == stableWorn) return null
-        if (nowMs - lastActionAtMs < cooldownMs) return null
+        // У Max повторное снятие сразу после Play не может быть эхом второго наушника.
+        // Для продолжения оставляем защиту от случайных срабатываний датчика.
+        if ((worn || !singleHeadset) && nowMs - lastActionAtMs < cooldownMs) return null
 
         val previous = stableWorn
         stableWorn = worn
@@ -71,6 +75,11 @@ class EarDetectionPolicy(
             }
             else -> null
         }
+    }
+
+    /** Пауза не была отправлена или её нельзя отменять. Состояние надевания сохраняем. */
+    fun forgetPause() {
+        pausedAtMs = null
     }
 
     /** Проверяется ещё раз после ожидания Bluetooth, в том числе после сна телефона. */
