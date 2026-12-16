@@ -1,4 +1,5 @@
 using Windows.Media.Control;
+using Session = Windows.Media.Control.GlobalSystemMediaTransportControlsSession;
 
 namespace PodsCompanion.Core.Media;
 
@@ -7,12 +8,13 @@ namespace PodsCompanion.Core.Media;
 /// всплывающее окно громкости): Spotify, браузеры, плееры. Отсюда узнаём, что звук начался,
 /// и ставим на паузу, когда наушники сняли.
 /// </summary>
-public sealed class MediaControl
+public sealed class MediaControl : IDisposable
 {
     private GlobalSystemMediaTransportControlsSessionManager? manager;
-    private readonly Dictionary<string, GlobalSystemMediaTransportControlsSession> watched = [];
-    private readonly Dictionary<string, bool> playing = [];
-    private readonly List<GlobalSystemMediaTransportControlsSession> pausedByUs = [];
+    // У одного браузера может быть несколько независимых сессий с одним AppUserModelId.
+    private readonly Dictionary<Session, bool> playing = [];
+    private readonly List<Session> pausedByUs = [];
+    private bool disposed;
     private readonly object gate = new();
 
     /// <summary>Какое-то приложение начало играть (вызывается из фонового потока).</summary>
@@ -38,8 +40,13 @@ public sealed class MediaControl
 
     public async Task StartAsync()
     {
-        manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
-        manager.SessionsChanged += (_, _) => WatchSessions();
+        var active = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+        lock (gate)
+        {
+            if (disposed || manager != null) return;
+            manager = active;
+            manager.SessionsChanged += OnSessionsChanged;
+        }
         WatchSessions();
     }
 
@@ -57,27 +64,39 @@ public sealed class MediaControl
     public async Task<bool> PauseAllAsync(bool remember = true)
     {
         int current;
-        lock (gate) { current = ++generation; pausedByUs.Clear(); }
-        var sessions = Sessions().Where(IsPlaying).ToList();
+        List<Session> sessions;
+        lock (gate)
+        {
+            if (disposed) return false;
+            current = ++generation;
+            pausedByUs.Clear();
+            sessions = playing.Keys.Where(IsPlaying).ToList();
+        }
+        bool paused = false;
         foreach (var s in sessions)
         {
             try
             {
-                if (await s.TryPauseAsync() && remember)
-                    lock (gate) { if (current == generation) pausedByUs.Add(s); }
+                lock (gate) { if (current != generation) break; }
+                if (!await s.TryPauseAsync()) continue;
+                paused = true;
+                if (remember)
+                    lock (gate) { if (current == generation && playing.ContainsKey(s)) pausedByUs.Add(s); }
             }
             catch (Exception) { /* closed session */ }
         }
-        return sessions.Count > 0;
+        return paused;
     }
 
     /// <summary>Продолжить то, что поставили на паузу мы (а не пользователь).</summary>
     public async Task ResumeOursAsync(Func<bool> allowed)
     {
-        List<GlobalSystemMediaTransportControlsSession> toResume;
+        List<Session> toResume;
+        int current;
         lock (gate)
         {
-            generation++;
+            if (disposed) return;
+            current = ++generation;
             toResume = [.. pausedByUs];
             pausedByUs.Clear();
         }
@@ -85,9 +104,11 @@ public sealed class MediaControl
         {
             try
             {
-                if (!allowed() || AnyPlaying) return;
+                if (AnyPlaying) return;
                 if (s.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Paused)
                 {
+                    lock (gate) { if (current != generation || !playing.ContainsKey(s)) return; }
+                    if (!allowed() || AnyPlaying) return;
                     await s.TryPlayAsync();
                     return;
                 }
@@ -104,9 +125,6 @@ public sealed class MediaControl
         lock (gate) { generation++; pausedByUs.Clear(); }
     }
 
-    private IReadOnlyList<GlobalSystemMediaTransportControlsSession> Sessions() =>
-        manager?.GetSessions() ?? (IReadOnlyList<GlobalSystemMediaTransportControlsSession>)[];
-
     private static bool IsPlaying(GlobalSystemMediaTransportControlsSession s)
     {
         try
@@ -119,46 +137,64 @@ public sealed class MediaControl
         }
     }
 
+    private void OnSessionsChanged(GlobalSystemMediaTransportControlsSessionManager sender, SessionsChangedEventArgs args) =>
+        WatchSessions();
+
     private void WatchSessions()
     {
-        var sessions = Sessions();
         lock (gate)
         {
-            foreach (var id in watched.Keys.Where(id => !sessions.Any(s => s.SourceAppUserModelId == id)).ToList())
+            if (disposed || manager == null) return;
+            HashSet<Session> sessions;
+            try { sessions = manager.GetSessions().ToHashSet(); }
+            catch (Exception) { return; }
+            foreach (var old in playing.Keys.Where(s => !sessions.Contains(s)).ToList())
             {
-                var old = watched[id];
-                old.PlaybackInfoChanged -= OnPlaybackInfoChanged;
+                Unwatch(old);
                 pausedByUs.Remove(old);
-                watched.Remove(id);
-                playing.Remove(id);
+                playing.Remove(old);
             }
-        }
-        foreach (var s in sessions)
-        {
-            lock (gate)
+            foreach (var s in sessions)
             {
-                // Один и тот же плеер может прийти новым объектом: подписываемся на каждый новый.
-                if (watched.TryGetValue(s.SourceAppUserModelId, out var known) && ReferenceEquals(known, s)) continue;
-                if (known != null) known.PlaybackInfoChanged -= OnPlaybackInfoChanged;
-                watched[s.SourceAppUserModelId] = s;
-                playing[s.SourceAppUserModelId] = IsPlaying(s);
+                if (playing.ContainsKey(s)) continue;
+                try { s.PlaybackInfoChanged += OnPlaybackInfoChanged; }
+                catch (Exception) { continue; }
+                playing[s] = IsPlaying(s);
+                if (playing[s]) ForgetPaused();
             }
-            s.PlaybackInfoChanged += OnPlaybackInfoChanged;
         }
     }
 
-    private void OnPlaybackInfoChanged(GlobalSystemMediaTransportControlsSession s, PlaybackInfoChangedEventArgs args)
+    private void OnPlaybackInfoChanged(Session s, PlaybackInfoChangedEventArgs args)
     {
-        bool now = IsPlaying(s);
-        bool was;
         lock (gate)
         {
-            if (!watched.TryGetValue(s.SourceAppUserModelId, out var current) || !ReferenceEquals(current, s)) return;
-            was = playing.TryGetValue(s.SourceAppUserModelId, out var p) && p;
-            playing[s.SourceAppUserModelId] = now;
-            // Пользователь сам включил то, что мы ставили на паузу: больше не наше.
-            if (now) { generation++; pausedByUs.Clear(); }
+            if (!playing.TryGetValue(s, out var was)) return;
+            var now = IsPlaying(s);
+            playing[s] = now;
+            if (!now || was) return;
+            ForgetPaused();
         }
-        if (now && !was) PlaybackStarted?.Invoke(s.SourceAppUserModelId);
+        PlaybackStarted?.Invoke(s.SourceAppUserModelId);
+    }
+
+    private void Unwatch(Session s)
+    {
+        try { s.PlaybackInfoChanged -= OnPlaybackInfoChanged; }
+        catch (Exception) { /* Сессия уже закрыта. */ }
+    }
+
+    public void Dispose()
+    {
+        lock (gate)
+        {
+            if (disposed) return;
+            disposed = true;
+            ForgetPaused();
+            if (manager != null) manager.SessionsChanged -= OnSessionsChanged;
+            manager = null;
+            foreach (var s in playing.Keys) Unwatch(s);
+            playing.Clear();
+        }
     }
 }

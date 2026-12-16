@@ -18,10 +18,21 @@ public sealed class NearbyTracker
 
     private readonly Dictionary<ulong, NearbyPods> byAddress = [];
     private readonly object gate = new();
+    private DateTime nextPrune;
 
     public void OnPacket(ulong address, ProximityPairingMessage message, int rssi, DateTime now)
     {
-        lock (gate) byAddress[address] = new NearbyPods(address, message, rssi, now);
+        lock (gate)
+        {
+            if (byAddress.TryGetValue(address, out var previous) && previous.SeenAt > now) return;
+            byAddress[address] = new NearbyPods(address, message, rssi, now);
+            // Даже когда сопряжённых наушников нет, Best может не вызываться часами.
+            if (now >= nextPrune)
+            {
+                Prune(now);
+                nextPrune = now + StaleAfter;
+            }
+        }
     }
 
     /// <summary>Ближайшие из подходящих моделей; null — таких рядом нет.</summary>
@@ -29,10 +40,15 @@ public sealed class NearbyTracker
     {
         lock (gate)
         {
-            Prune(now);
-            return byAddress.Values
-                .Where(p => p.Rssi >= MinRssi && p.Message.Model is { } m && models.Contains(m))
-                .MaxBy(p => p.Rssi);
+            NearbyPods? best = null;
+            foreach (var p in byAddress.Values)
+            {
+                if (p.Rssi < MinRssi || p.SeenAt > now || now - p.SeenAt > StaleAfter ||
+                    p.Message.Model is not { } m || !models.Contains(m)) continue;
+                if (best == null || p.Rssi > best.Rssi || (p.Rssi == best.Rssi && p.SeenAt > best.SeenAt))
+                    best = p;
+            }
+            return best;
         }
     }
 

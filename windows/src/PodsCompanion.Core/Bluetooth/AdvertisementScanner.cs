@@ -13,6 +13,7 @@ public sealed class AdvertisementScanner : IDisposable
 {
     private BluetoothLEAdvertisementWatcher watcher;
     private readonly object gate = new();
+    private bool disposed;
 
     public NearbyTracker Tracker { get; } = new();
 
@@ -37,6 +38,7 @@ public sealed class AdvertisementScanner : IDisposable
         var mode = active ? BluetoothLEScanningMode.Active : BluetoothLEScanningMode.Passive;
         lock (gate)
         {
+            if (disposed) return;
             if (watcher.ScanningMode != mode)
             {
                 // Режим меняется только у остановленного сканера: проще завести новый.
@@ -68,18 +70,28 @@ public sealed class AdvertisementScanner : IDisposable
 
     private void OnReceived(BluetoothLEAdvertisementWatcher sender, BluetoothLEAdvertisementReceivedEventArgs args)
     {
+        lock (gate) { if (disposed) return; }
+        var now = DateTime.UtcNow;
+        var receivedAt = args.Timestamp.UtcDateTime;
+        if (receivedAt <= DateTime.UnixEpoch || receivedAt > now) receivedAt = now;
+        if (now - receivedAt > NearbyTracker.StaleAfter) return;
         foreach (var data in args.Advertisement.ManufacturerData)
         {
             if (data.CompanyId != ProximityPairingParser.AppleCompanyId) continue;
             var message = ProximityPairingParser.Parse(data.Data.ToArray());
             if (message == null) continue;
-            Tracker.OnPacket(args.BluetoothAddress, message, args.RawSignalStrengthInDBm, DateTime.UtcNow);
+            Tracker.OnPacket(args.BluetoothAddress, message, args.RawSignalStrengthInDBm, receivedAt);
             PacketReceived?.Invoke();
         }
     }
 
     public void Dispose()
     {
-        lock (gate) Release(watcher);
+        lock (gate)
+        {
+            if (disposed) return;
+            disposed = true;
+            Release(watcher);
+        }
     }
 }

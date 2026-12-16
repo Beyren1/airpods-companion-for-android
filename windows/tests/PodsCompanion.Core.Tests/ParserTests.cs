@@ -123,6 +123,23 @@ public class ParserTests
     }
 
     [Fact]
+    public void NearbyTracker_DelayedPacketCannotReplaceNewerWearState()
+    {
+        var both = Parse("07 19 01 1B 20 2B AA 8F 10 00 05 FF 16 AA 81 5B 82 AC 9D 48 35 32 15 4C 62 EF 55");
+        var one = Parse("07 19 01 1B 20 13 9A AF 11 00 04 36 17 ED 81 1D 3D F5 44 4A 97 4D 85 D9 19 93 8A");
+        var models = new HashSet<PodsModel> { both.Model! };
+        var tracker = new NearbyTracker();
+        var now = DateTime.UtcNow;
+        tracker.OnPacket(1, one, -65, now);
+        tracker.OnPacket(1, both, -45, now.AddSeconds(-1));
+        Assert.Same(one, tracker.Best(models, now)?.Message);
+        tracker.OnPacket(2, both, -65, now.AddSeconds(1));
+        Assert.Same(one, tracker.Best(models, now)?.Message);
+        Assert.Same(both, tracker.Best(models, now.AddSeconds(1))?.Message);
+        Assert.Null(tracker.Best(models, now.AddSeconds(22)));
+    }
+
+    [Fact]
     public void AudioFilterPath_MatchesAddress()
     {
         const string path = @"\\?\{1}.\BTHENUM#{0000110b-0000-1000-8000-00805f9b34fb}_VID&0001004c_PID&2014#8&2a3e&0&AC90856D3A8E_C00000000#{6994ad04-93ef-11d0-a3cc-00a0c9223196}\a2dp";
