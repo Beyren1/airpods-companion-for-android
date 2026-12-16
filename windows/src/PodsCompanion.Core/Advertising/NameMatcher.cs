@@ -27,6 +27,9 @@ public static partial class NameMatcher
     private static IReadOnlySet<PodsModel> Match(string deviceName)
     {
         var name = Words(deviceName);
+        // Поколение, Pro или Max сами по себе не подтверждают марку.
+        if (!name.Overlaps(["airpods", "beats", "powerbeats", "powerbeats3", "beatsx"]))
+            return new HashSet<PodsModel>();
         var scored = PodsModel.All.Select(m => (Model: m, Score: Tokens[m].Count(name.Contains))).ToList();
         int best = scored.Max(s => s.Score);
         if (best == 0) return new HashSet<PodsModel>();

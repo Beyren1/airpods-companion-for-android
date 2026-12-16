@@ -56,9 +56,9 @@ internal static class Strings
         "Телефон не забрал наушники. Проверьте, что он в той же Wi-Fi сети и приложение работает в фоне.",
         "Le téléphone n'a pas pris le casque. Vérifiez le même Wi-Fi et que l'appli tourne en arrière-plan.");
     public static string CallOnPc => T(
-        "Microphone in use: the phone won't take the headphones by itself",
-        "Микрофон занят: телефон не заберёт наушники сам",
-        "Micro utilisé : le téléphone ne prendra pas le casque tout seul");
+        "Microphone in use. Switching is paused.",
+        "Микрофон занят. Переключение приостановлено.",
+        "Micro utilisé. Changement suspendu.");
     public static string ModeBusy => T("Switching mode…", "Включаю режим…", "Changement de mode…");
     public static string HotkeyHint => T(
         "Ctrl+Alt+P: switch between PC and phone",
@@ -82,14 +82,6 @@ internal static class Strings
     public static string ConnectToPc => T("Connect to PC", "Подключить к ПК", "Connecter au PC");
     public static string Disconnect => T("Give to phone", "Отдать телефону", "Donner au téléphone");
     public static string Connecting => T("Connecting…", "Подключаю…", "Connexion…");
-    public static string AutoTakeOver => T(
-        "Switch to PC when sound starts here",
-        "Забирать на ПК, когда здесь начинается звук",
-        "Basculer sur le PC quand le son démarre ici");
-    public static string AutoTakeOverHint => T(
-        "Only if the headphones are worn.",
-        "Только если наушники надеты.",
-        "Seulement si les écouteurs sont portés.");
     public static string AutoPause => T(
         "Pause when I take them off",
         "Пауза, когда снимаю наушники",

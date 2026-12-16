@@ -4,7 +4,7 @@ on:
   pull_request:
     paths: ['windows/**', '.github/workflows/windows.yml']
   push:
-    branches: [main]
+    branches: [main, fix/manual-switch-resume-and-modes]
     paths: ['windows/**', '.github/workflows/windows.yml']
 
 permissions:

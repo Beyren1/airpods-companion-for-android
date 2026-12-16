@@ -27,35 +27,19 @@ public sealed record PodsSnapshot(
     bool MicInUse = false);
 
 /// <summary>
-/// Всё приложение без интерфейса: реклама рядом, сопряжённые наушники, пауза по датчику уха
-/// и переключение «как у iPhone и Mac» — включил звук на ПК, и надетые наушники переходят на ПК.
+/// Состояние сопряжённых наушников, автопауза и ручная передача между ПК и телефоном.
 /// </summary>
 public sealed class PodsController : IDisposable
 {
     /// <summary>Сколько ждать, пока наушники подключатся к ПК после команды.</summary>
     private static readonly TimeSpan ConnectWait = TimeSpan.FromSeconds(10);
 
-    /// <summary>Наше же «продолжить» плеер сообщает как новое начало звука: его не считаем.</summary>
-    private static readonly TimeSpan OwnResumeQuiet = TimeSpan.FromSeconds(5);
-
-    /// <summary>Не получилось забрать: не пробуем снова на каждое нажатие «играть», иначе плеер встаёт на паузу раз за разом.</summary>
-    private static readonly TimeSpan FailedQuiet = TimeSpan.FromMinutes(2);
-
-    /// <summary>После ручного «Отключить» не забираем наушники обратно сразу же.</summary>
-    private static readonly TimeSpan ManualReleaseQuiet = TimeSpan.FromSeconds(10);
-
-    /// <summary>
-    /// Наушники ушли от ПК (их забрал телефон): наша пауза плееров и сами плееры ещё несколько секунд
-    /// сообщают о начале звука. Не принимаем это за «включили звук на ПК», иначе забираем наушники обратно.
-    /// </summary>
-    private static readonly TimeSpan LeftQuiet = TimeSpan.FromSeconds(20);
-
     private readonly AdvertisementScanner scanner = new();
     private readonly PairedHeadphones paired = new();
     private readonly MediaControl media = new();
     private readonly EarPolicy earPolicy = new();
     private readonly Timer refreshTimer;
-    /// <summary>Микрофон на ПК занят (звонок): телефон не забирает наушники сам.</summary>
+    /// <summary>Пока микрофон занят, не прерываем звонок передачей.</summary>
     private readonly Timer micTimer;
     private volatile bool micInUse;
     private readonly object gate = new();
@@ -69,9 +53,6 @@ public sealed class PodsController : IDisposable
     private int refreshing;
     private volatile bool disposed;
     private bool bluetoothOff;
-    private DateTime releasedAt = DateTime.MinValue;
-    /// <summary>До этого момента не забираем наушники сами: после своей паузы/продолжения или неудачной попытки.</summary>
-    private DateTime autoQuietUntil = DateTime.MinValue;
     private readonly Dictionary<ulong, bool> lastConnected = [];
 
     public AppSettings Settings { get; } = AppSettings.Load();
@@ -92,7 +73,6 @@ public sealed class PodsController : IDisposable
             Changed?.Invoke();
         };
         paired.ConnectionChanged += OnConnectionChanged;
-        media.PlaybackStarted += OnPlaybackStarted;
         Settings.Save(); // Persist the generated pairing code before showing it.
         link = new DeviceLink(OwnPods, Log, Settings.LinkCode);
         link.ReleaseRequested += hash => _ = OnReleaseRequestedAsync(hash);
@@ -109,7 +89,7 @@ public sealed class PodsController : IDisposable
         bool now = MicrophoneUse.InUse();
         if (now == micInUse) return;
         micInUse = now;
-        Log(now ? "микрофон на ПК занят (звонок): телефон не будет забирать наушники сам" : "микрофон на ПК свободен");
+        Log(now ? "микрофон на ПК занят, передача приостановлена" : "микрофон на ПК свободен");
         _ = link.NotifyChangedAsync();
         Changed?.Invoke();
     }
@@ -231,13 +211,11 @@ public sealed class PodsController : IDisposable
             ok |= paired.Current.Any(p => p.Address == pods.Address && p.Connected);
             Log(ok ? "наушники подключились к ПК" : "наушники не подключились");
             if (ok) ResetPlayback();
-            autoQuietUntil = DateTime.UtcNow + (ok ? OwnResumeQuiet : FailedQuiet);
             return ok;
         }
         catch (Exception e)
         {
             Log($"ошибка подключения: {e.Message}");
-            autoQuietUntil = DateTime.UtcNow + FailedQuiet;
             return false;
         }
         finally
@@ -261,10 +239,16 @@ public sealed class PodsController : IDisposable
         finally { Interlocked.Decrement(ref busy); Changed?.Invoke(); }
     }
 
-    private async Task ReleaseSelectedAsync(PairedPods pods)
+    private async Task PauseForTransferAsync(PairedPods pods)
     {
         ResetPlayback();
-        releasedAt = DateTime.UtcNow;
+        if (Settings.PauseOnDisconnect && media.AnyPlaying && BluetoothAudioControl.IsMediaOutput(pods))
+            await media.PauseAllAsync(remember: false);
+    }
+
+    private async Task ReleaseSelectedAsync(PairedPods pods)
+    {
+        await PauseForTransferAsync(pods);
         Log($"отпустить: {pods.Name}");
         try
         {
@@ -318,7 +302,7 @@ public sealed class PodsController : IDisposable
         if (micInUse || busy > 0) return;
         var pods = paired.Current.FirstOrDefault(p => p.Connected && LinkMessage.HashOf(p.Address) == hash);
         if (pods == null) return;
-        releasedAt = DateTime.UtcNow;
+        await PauseForTransferAsync(pods);
         Log($"телефон забирает наушники: {pods.Name}");
         try
         {
@@ -362,18 +346,6 @@ public sealed class PodsController : IDisposable
 
     // ---------- События ----------
 
-    private void OnPlaybackStarted(string app)
-    {
-        if (disposed || !Settings.AutoTakeOver || busy > 0 || micInUse) return;
-        if (DateTime.UtcNow < autoQuietUntil || DateTime.UtcNow - releasedAt < ManualReleaseQuiet) return;
-        var snapshot = Snapshot();
-        if (snapshot.Pods is not { Connected: false }) return;
-        // Забираем только надетые наушники: лежащие в кейсе или на столе пусть остаются, где были.
-        if (snapshot.Nearby?.Message.Worn != true || DateTime.UtcNow - snapshot.Nearby.SeenAt > TimeSpan.FromSeconds(10)) return;
-        Log($"звук на ПК ({app}), наушники надеты");
-        _ = TakeOverAsync("звук на ПК");
-    }
-
     private void OnConnectionChanged(PairedPods pods)
     {
         if (disposed) return;
@@ -397,8 +369,6 @@ public sealed class PodsController : IDisposable
         if (!pods.Connected)
         {
             ResetPlayback();
-            var quiet = DateTime.UtcNow + LeftQuiet;
-            if (quiet > autoQuietUntil) autoQuietUntil = quiet;
             // Наушники ушли (к телефону или выключились): не даём музыке заиграть из колонок.
             if (Settings.PauseOnDisconnect && media.AnyPlaying && (Settings.SelectedAddress == null || Settings.SelectedAddress == pods.Address))
             {
@@ -413,7 +383,6 @@ public sealed class PodsController : IDisposable
     }
 
     private ulong? tracked;
-    private long pausedAt;
     private int playbackEpoch;
     private DateTime lastPacket;
     private bool worn;
@@ -433,8 +402,6 @@ public sealed class PodsController : IDisposable
         }
     }
 
-    internal static bool WithinWindow(long paused, long now) => now - paused is >= 0 and < 180000;
-
     private void OnPacket()
     {
         if (disposed) return;
@@ -445,7 +412,8 @@ public sealed class PodsController : IDisposable
             lock (earPolicy)
             {
                 if (disposed) return;
-                if (tracked != pods.Address || nearby.SeenAt - lastPacket > NearbyTracker.StaleAfter)
+                // Пауза живёт до смены пары или отключения. Старые пакеты отсеивает сканер.
+                if (tracked != pods.Address)
                 {
                     ResetPlayback();
                     tracked = pods.Address;
@@ -458,7 +426,6 @@ public sealed class PodsController : IDisposable
                     if (action == EarAction.Pause)
                     {
                         playbackEpoch++;
-                        pausedAt = Environment.TickCount64;
                         media.ForgetPaused();
                         if (!micInUse && media.AnyPlaying && BluetoothAudioControl.IsMediaOutput(pods))
                         {
@@ -468,8 +435,7 @@ public sealed class PodsController : IDisposable
                     }
                     else if (action == EarAction.Resume)
                     {
-                        if (WithinWindow(pausedAt, Environment.TickCount64)) _ = ResumeAsync(pods, playbackEpoch);
-                        else media.ForgetPaused();
+                        _ = ResumeAsync(pods, playbackEpoch);
                     }
                 }
             }
@@ -484,12 +450,11 @@ public sealed class PodsController : IDisposable
         {
             lock (earPolicy)
                 return !disposed && epoch == playbackEpoch && tracked == pods.Address && worn && Settings.AutoPause &&
-                    WithinWindow(pausedAt, Environment.TickCount64) && !micInUse && busy == 0 &&
+                    !micInUse && busy == 0 &&
                     Snapshot() is { Pods: { Connected: true } current, Nearby.Message.Worn: true } &&
                     current.Address == pods.Address && BluetoothAudioControl.IsMediaOutput(pods);
         }
         if (!Ready()) return;
-        autoQuietUntil = DateTime.UtcNow + OwnResumeQuiet;
         await media.ResumeOursAsync(Ready);
     }
 
@@ -514,7 +479,6 @@ public sealed class PodsController : IDisposable
         disposed = true;
         scanner.PacketReceived -= OnPacket;
         paired.ConnectionChanged -= OnConnectionChanged;
-        media.PlaybackStarted -= OnPlaybackStarted;
         ResetPlayback();
         media.Dispose();
         refreshTimer.Dispose();

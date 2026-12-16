@@ -17,9 +17,6 @@ public sealed class MediaControl : IDisposable
     private bool disposed;
     private readonly object gate = new();
 
-    /// <summary>Какое-то приложение начало играть (вызывается из фонового потока).</summary>
-    public event Action<string>? PlaybackStarted;
-
     public async Task<bool> SendAsync(string action)
     {
         try
@@ -175,7 +172,6 @@ public sealed class MediaControl : IDisposable
             if (!now || was) return;
             ForgetPaused();
         }
-        PlaybackStarted?.Invoke(s.SourceAppUserModelId);
     }
 
     private void Unwatch(Session s)
