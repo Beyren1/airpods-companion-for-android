@@ -109,12 +109,31 @@ class MediaRepository @Inject constructor(
     /** Играет ли сейчас какой-нибудь плеер. */
     fun anyPlaying(): Boolean = controllers().any { it.isPlaying() }
 
-    /** Пакет плеера, который сейчас играет; null — ничего не играет. */
-    fun playingPackage(): String? = controllers().firstOrNull { it.isPlaying() }?.packageName
+    /** Запоминаем конкретную сессию. После перезапуска у того же пакета уже другой token. */
+    class LocalPlayer internal constructor(internal val controller: MediaController) {
+        val packageName: String get() = controller.packageName
 
-    /** Возобновляем только приостановленный плеер. Перематываем ту же сессию. */
-    fun resumePaused(packageName: String, rewindMs: Long): Boolean {
-        val controller = controllers().singleOrNull { it.packageName == packageName } ?: return false
+        /** Только Pause, никогда не toggle: повторная команда не должна включить музыку. */
+        fun requestPause(): Boolean = runCatching {
+            val state = controller.playbackState ?: return false
+            if (state.actions and PlaybackState.ACTION_PAUSE == 0L) return false
+            controller.transportControls.pause()
+        }.onFailure { Timber.w(it, "session pause") }.isSuccess
+    }
+
+    /** Не управляем трансляцией на телевизор при снятии наушников. */
+    fun playingLocal(): LocalPlayer? = controllers().firstOrNull {
+        it.isPlaying() && it.isLocal()
+    }?.let(::LocalPlayer)
+
+    private fun MediaController.isLocal(): Boolean =
+        playbackInfo?.playbackType == MediaController.PlaybackInfo.PLAYBACK_TYPE_LOCAL
+
+    /** Продолжаем только ту же локальную сессию, пока она ещё на паузе. */
+    fun resumePaused(player: LocalPlayer, rewindMs: Long): Boolean {
+        val controller = controllers().firstOrNull {
+            it.sessionToken == player.controller.sessionToken && it.isLocal()
+        } ?: return false
         val state = controller.playbackState ?: return false
         if (state.state != PlaybackState.STATE_PAUSED) return false
         if (rewindMs > 0 && state.position > 0 && (state.actions and PlaybackState.ACTION_SEEK_TO) != 0L) {
@@ -204,7 +223,7 @@ class MediaRepository @Inject constructor(
     private fun checkAccess(): Boolean =
         NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
 
-    private fun controllers(): List<MediaController> = runCatching {
+    private fun controllers(): List<MediaController> = if (!_access.value) emptyList() else runCatching {
         sessionManager.getActiveSessions(listener)
     }.getOrElse {
         // SecurityException: доступ к уведомлениям забрали.
@@ -234,21 +253,28 @@ class MediaRepository @Inject constructor(
         }
 
         fun track(list: List<MediaController>?) {
+            val next = list.orEmpty().filter { it.packageName != context.packageName }
+            if (next.size == tracked.size && next.indices.all { next[it].sessionToken == tracked[it].sessionToken }) {
+                publish()
+                return
+            }
             tracked.forEach { it.unregisterCallback(callback) }
-            tracked = list.orEmpty().filter { it.packageName != context.packageName }
+            tracked = next
             tracked.forEach { it.registerCallback(callback, handler) }
             publish()
         }
 
         val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { track(it) }
-        val registered = runCatching {
+        var registered = false
+        runCatching {
             sessionManager.addOnActiveSessionsChangedListener(sessionsListener, listener, handler)
+            registered = true
             track(sessionManager.getActiveSessions(listener))
         }.onFailure {
             Timber.w(it, "media sessions")
             _access.value = false
             trySend(null)
-        }.isSuccess
+        }
 
         awaitClose {
             if (registered) runCatching { sessionManager.removeOnActiveSessionsChangedListener(sessionsListener) }

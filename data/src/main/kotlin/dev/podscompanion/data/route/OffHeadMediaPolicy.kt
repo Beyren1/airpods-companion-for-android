@@ -22,6 +22,21 @@ class OffHeadMediaPolicy(
     private val armWindowMs: Long = 30_000,
 ) {
     private var offSinceMs: Long? = null
+    private var address: String? = null
+
+    /** Время снятия одной пары нельзя применять к другой. */
+    fun select(deviceAddress: String?) {
+        if (address != deviceAddress) {
+            reset()
+            address = deviceAddress
+        }
+    }
+
+    /** До окончания задержки не нужны запросы к Bluetooth, AudioManager и плеерам. */
+    fun needsRouteCheck(nowMs: Long): Boolean {
+        val since = offSinceMs ?: return offDelayMs == 0L
+        return !movedByUs && nowMs - since in offDelayMs..(offDelayMs + armWindowMs)
+    }
 
     /** Звук сейчас в телефоне, потому что его увели мы. */
     var movedByUs: Boolean = false
@@ -39,10 +54,18 @@ class OffHeadMediaPolicy(
      * @param busy идёт звонок.
      * @param nowMs монотонное время (elapsedRealtime).
      */
-    fun onUpdate(offHead: Boolean?, podsActive: Boolean, busy: Boolean, nowMs: Long,
+    fun onUpdate(
+        offHead: Boolean?,
+        podsActive: Boolean,
+        busy: Boolean,
+        nowMs: Long,
         waitingForPause: Boolean = false,
     ): MediaRoute? {
-        if (offHead == null) return null
+        if (offHead == null) {
+            // Пропал датчик до перевода — при следующем пакете начнём задержку заново.
+            if (!movedByUs) offSinceMs = null
+            return null
+        }
         if (!offHead) {
             offSinceMs = null
             if (!movedByUs) return null
@@ -76,6 +99,7 @@ class OffHeadMediaPolicy(
 
     /** Наушники отключились или функцию выключили: помнить нечего. */
     fun reset() {
+        address = null
         offSinceMs = null
         movedByUs = false
     }

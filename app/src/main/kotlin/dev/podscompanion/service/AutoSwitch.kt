@@ -16,7 +16,6 @@ import dev.podscompanion.data.aap.AapLog
 import dev.podscompanion.data.settings.AppSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -80,9 +79,12 @@ internal class AutoSwitch(
         runCatching { audioManager.unregisterAudioPlaybackCallback(playbackCallback) }
     }
 
+    private fun mayTakeOver(): Boolean = settings().autoSwitch && settings().backgroundEnabled &&
+        !hadPods && SystemClock.elapsedRealtime() >= quietUntilMs && audioManager.mode == AudioManager.MODE_NORMAL
+
     private fun onPlaybackStarted() {
         val scope = scope ?: return
-        if (!settings().autoSwitch || busy || SystemClock.elapsedRealtime() < quietUntilMs) return
+        if (!mayTakeOver() || busy) return
         busy = true
         scope.launch {
             try {
@@ -93,18 +95,19 @@ internal class AutoSwitch(
                     log.add("звук на телефоне был коротким — наушники не забираю")
                     return@launch
                 }
+                if (!mayTakeOver() || pcInCall() != null) return@launch
                 // Скан мог уснуть, пока наушников не было у телефона: будим и даём ему услышать рекламу.
                 val target = findTarget() ?: run {
                     wakeScan()
                     withTimeoutOrNull(SCAN_WAKE_MS) {
-                        while (findTarget() == null && mediaPlaying) delay(100)
+                        while (mediaPlaying && mayTakeOver() && findTarget() == null) delay(250)
                         findTarget()
                     }
                 } ?: return@launch
                 val address = target.owner ?: return@launch
-                if (!mediaPlaying || !settings().autoSwitch || audioManager.mode != AudioManager.MODE_NORMAL) return@launch
+                if (!mediaPlaying || !mayTakeOver()) return@launch
                 val connected = connectedAudio.devices().first() ?: return@launch
-                if (connected.any(::isApple)) return@launch
+                if (connected.any(::isApple) || !mediaPlaying || !mayTakeOver() || findTarget()?.owner != address) return@launch
                 pcInCall()?.let { pc ->
                     log.add("звук на телефоне, но на ПК $pc звонок — наушники не забираю")
                     return@launch
@@ -113,10 +116,10 @@ internal class AutoSwitch(
                 // Пока подключаемся, звук шёл бы из динамика: ставим на паузу и продолжаем уже в наушниках.
                 quietUntilMs = SystemClock.elapsedRealtime() + OWN_KEYS_QUIET_MS
                 val started = SystemClock.elapsedRealtime()
-                val player = media.playingPackage()
-                sendMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE)
+                val player = media.playingLocal()
+                if (player?.requestPause() != true) sendMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE)
                 val result = takeOver.takeOver(target, "звук на телефоне")
-                if (result is TakeOverResult.Connected) {
+                if (result is TakeOverResult.Connected && player != null) {
                     // Не возобновляем звук после ухода пары, долгого ожидания или при выводе в динамик.
                     fun ready() = settings().autoSwitch && SystemClock.elapsedRealtime() - started in 0L..30_000L &&
                         pcInCall() == null && canPlay(address, started)
@@ -127,9 +130,9 @@ internal class AutoSwitch(
                     quietUntilMs = SystemClock.elapsedRealtime() + OWN_KEYS_QUIET_MS
                     if (routed == true) {
                         delay(ROUTE_SETTLE_MS)
-                        if (ready() && player != null) media.resumePaused(player, 0L)
+                        if (ready()) media.resumePaused(player, 0L)
                     }
-                } else {
+                } else if (result !is TakeOverResult.Connected) {
                     log.add("забрать (звук на телефоне): не вышло, пробую снова через ${FAILED_QUIET_MS / 60_000} мин")
                     quietUntilMs = SystemClock.elapsedRealtime() + FAILED_QUIET_MS
                 }

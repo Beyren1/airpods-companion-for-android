@@ -56,6 +56,15 @@ internal class MusicAutomation(
     private val modeSwitchers = mutableMapOf<String, AppModeSwitcher>()
     private val notifications = context.getSystemService(NotificationManager::class.java)
     private var launchJob: Job? = null
+    private var launchAddress: String? = null
+
+    /** Отменяем даже до старта звука, когда ещё нечего ставить на паузу. */
+    fun cancelLaunchFor(address: String?) {
+        if (address != null && address == launchAddress) {
+            launchJob?.cancel()
+            launchAddress = null
+        }
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     fun run(scope: CoroutineScope, settingsFlow: Flow<AppSettings>) {
@@ -108,6 +117,7 @@ internal class MusicAutomation(
             val current = settings()
             val pkg = current.autoLaunchPackage
             if (!current.autoLaunch || pkg == null) return@collect
+            launchAddress = address
             launchJob = scope.launch { autoLaunch(pkg, address) }
         }
     }

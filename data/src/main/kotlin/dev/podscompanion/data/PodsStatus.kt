@@ -52,9 +52,13 @@ data class PodsStatus(
         aap != null && (aap.left != null || aap.right != null || aap.single != null)
 }
 
+/** У Max нет второго наушника, от которого мог бы прийти запоздалый пакет. */
+val PodsStatus.singleHeadset: Boolean
+    get() = model?.let { Capability.STEREO_BUDS !in it.capabilities } ?: (aap?.single != null)
+
 /** Наушники полностью надеты: оба в ушах, у Max — на голове. */
 val PodsStatus.isWorn: Boolean
-    get() = if (model?.let { Capability.STEREO_BUDS !in it.capabilities } ?: (aap?.single != null)) {
+    get() = if (singleHeadset) {
         primary.inEar
     } else {
         left.inEar && right.inEar
@@ -62,7 +66,7 @@ val PodsStatus.isWorn: Boolean
 
 /** Наушники сняты совсем: Max не на голове, ни одного наушника в ухе. Один наушник в ухе — это ещё «надеты». */
 val PodsStatus.isOffHead: Boolean
-    get() = if (model?.let { Capability.STEREO_BUDS !in it.capabilities } ?: (aap?.single != null)) {
+    get() = if (singleHeadset) {
         !primary.inEar
     } else {
         !left.inEar && !right.inEar
