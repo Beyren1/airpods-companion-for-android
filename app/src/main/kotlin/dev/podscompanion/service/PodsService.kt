@@ -74,8 +74,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Фоновый сервис: держит уведомление с зарядом и делает автопаузу.
@@ -160,8 +161,17 @@ class PodsService : LifecycleService() {
         }
     }
 
-    private fun hasResume(address: String) =
-        trackedAddress == address && (pause != null || resumeJob?.isActive == true)
+    private fun hasResume(address: String): Boolean {
+        if (trackedAddress != address) return false
+        if (resumeJob?.isActive == true) return true
+        val saved = pause ?: return false
+        val player = saved.player ?: return true
+        if (mediaRepository.stillPaused(player)) return true
+        // Плеер закрыт. На новом подключении можно запустить выбранное приложение.
+        pause = null
+        policy.forgetPause()
+        return false
+    }
 
     private fun canPlay(address: String, connectedAt: Long = 0L): Boolean {
         val status = latestStatus.value ?: return false
@@ -395,7 +405,10 @@ class PodsService : LifecycleService() {
             trackedAddress = address
         }
         val worn = status?.takeIf { address != null }?.isWorn
-        if (worn != true) resumeJob?.cancel()
+        if (worn != true && resumeJob?.isActive == true) {
+            if (pause != null) policy.cancelPendingResume()
+            resumeJob?.cancel()
+        }
         val name = status?.model?.displayName
         if (worn != lastWorn || name != lastLoggedName) {
             lastWorn = worn
@@ -442,12 +455,12 @@ class PodsService : LifecycleService() {
             }
             MediaAction.RESUME -> {
                 val previous = pause ?: return
-                pause = null
                 music.cancelLaunchFor(address)
                 resumeJob = lifecycleScope.launch {
                     // Отсекаем краткий всплеск датчика. Снятие или смена пары отменяет задачу.
                     delay(500)
                     offHeadAudio.restoreNow(address)
+                    if (!isActive) return@launch
                     // Android может закончить смену выхода позже ответа Bluetooth.
                     val ready = withTimeoutOrNull(4_000) {
                         while (settings.autoPause && !canPlay(address)) {
@@ -457,6 +470,7 @@ class PodsService : LifecycleService() {
                         }
                         settings.autoPause
                     }
+                    pause = null
                     if (ready != true || !canPlay(address)) {
                         autoPauseLog.add("→ продолжение отменено: проверьте наушники и вывод звука")
                         return@launch
@@ -466,14 +480,14 @@ class PodsService : LifecycleService() {
                     if (target != null) {
                         // При закрытии плеера общая кнопка Play запустила бы другое приложение.
                         val rewind = music.rewindForResume(SystemClock.elapsedRealtime())
-                        if (!mediaRepository.resumePaused(target, rewind)) return@launch
+                        if (!mediaRepository.resumePaused(target, rewind, allowed = { canPlay(address) })) return@launch
                     } else {
                         sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY)
                     }
                     autoPauseLog.add("→ продолжение" + (pkg?.let { " · ${mediaRepository.appLabel(it)}" } ?: ""))
                 }
             }
-            null -> if (!policy.hasPause) pause = null
+            null -> if (!policy.hasPause && resumeJob?.isActive != true) pause = null
         }
     }
 

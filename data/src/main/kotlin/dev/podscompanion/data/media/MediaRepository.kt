@@ -129,19 +129,24 @@ class MediaRepository @Inject constructor(
     private fun MediaController.isLocal(): Boolean =
         playbackInfo?.playbackType == MediaController.PlaybackInfo.PLAYBACK_TYPE_LOCAL
 
+    private fun pausedController(player: LocalPlayer): MediaController? = controllers().firstOrNull {
+        it.sessionToken == player.controller.sessionToken && it.isLocal() &&
+            it.playbackState?.state == PlaybackState.STATE_PAUSED
+    }
+
+    fun stillPaused(player: LocalPlayer): Boolean = pausedController(player) != null
+
     /** Продолжаем только ту же локальную сессию, пока она ещё на паузе. */
-    fun resumePaused(player: LocalPlayer, rewindMs: Long): Boolean {
-        val controller = controllers().firstOrNull {
-            it.sessionToken == player.controller.sessionToken && it.isLocal()
-        } ?: return false
+    fun resumePaused(player: LocalPlayer, rewindMs: Long, allowed: () -> Boolean): Boolean = runCatching {
+        val controller = pausedController(player) ?: return false
         val state = controller.playbackState ?: return false
-        if (state.state != PlaybackState.STATE_PAUSED) return false
+        if (!allowed()) return false
         if (rewindMs > 0 && state.position > 0 && (state.actions and PlaybackState.ACTION_SEEK_TO) != 0L) {
             controller.transportControls.seekTo((state.position - rewindMs).coerceAtLeast(0))
+            if (!allowed()) return false
         }
         controller.transportControls.play()
-        return true
-    }
+    }.onFailure { Timber.w(it, "session resume") }.isSuccess
 
     /** Включить музыку в плеере [packageName], если он уже открыт. false — его сессии нет. */
     fun play(packageName: String): Boolean {

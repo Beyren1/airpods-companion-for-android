@@ -23,6 +23,14 @@ class AapOverlayTest {
     )
 
     @Test
+    fun `при неоднозначной рекламе Max ждём положения из прямого соединения`() {
+        val max = advertised.copy(model = PodsModel.AIRPODS_MAX_USB_C, earKnown = false)
+        assertThat(AapOverlay.apply(max, AapDeviceState()).earKnown).isFalse()
+        val on = AapDeviceState(primaryEar = EarState.IN_EAR)
+        assertThat(AapOverlay.apply(max, on).earKnown).isTrue()
+    }
+
+    @Test
     fun `точный заряд и ухо из AAP заменяют рекламу`() {
         val aap = AapDeviceState(
             left = AapBattery(BatteryComponent.LEFT, 97, charging = false, connected = true),

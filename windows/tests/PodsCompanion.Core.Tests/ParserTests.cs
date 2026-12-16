@@ -142,6 +142,21 @@ public class ParserTests
         t.OnPacket(2, msg, -50, now - TimeSpan.FromSeconds(30));
         t.OnPacket(3, msg, -90, now);
         Assert.Equal(1UL, t.Best(max, now)?.Address);
+        Assert.Equal(1UL, t.Best(max, now, forPlayback: true)?.Address);
+    }
+
+    [Fact]
+    public void TwoMaxAdvertisementsCannotTriggerPlaybackBySignalStrength()
+    {
+        var msg = Parse("07 19 01 1F 20 2B 0A 80 04 56 44 6D 43 28 CB 88 F3 EE EA 7D 1C 82 BE C6 F4 1E B7");
+        var max = new HashSet<PodsModel> { msg.Model! };
+        var tracker = new NearbyTracker();
+        var now = DateTime.UtcNow;
+        tracker.OnPacket(1, msg, -70, now);
+        tracker.OnPacket(2, msg, -44, now.AddSeconds(5));
+        Assert.Equal(2UL, tracker.Best(max, now.AddSeconds(6))?.Address);
+        Assert.Null(tracker.Best(max, now.AddSeconds(6), forPlayback: true));
+        Assert.Equal(2UL, tracker.Best(max, now.AddSeconds(21), forPlayback: true)?.Address);
     }
 
     [Fact]

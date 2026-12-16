@@ -416,7 +416,7 @@ public sealed class PodsController : IDisposable
         if (disposed) return;
         // Для автопаузы не нужны списки телефонов и других ПК из Snapshot.
         if (Settings.AutoPause && Choose(paired.Current) is { Connected: true } pods &&
-            scanner.Tracker.Best(pods.Models, DateTime.UtcNow) is { } nearby)
+            scanner.Tracker.Best(pods.Models, DateTime.UtcNow, forPlayback: true) is { } nearby)
         {
             lock (earPolicy)
             {
@@ -460,7 +460,8 @@ public sealed class PodsController : IDisposable
             lock (earPolicy)
                 return !disposed && epoch == playbackEpoch && tracked == pods.Address && worn && Settings.AutoPause &&
                     !micInUse && busy == 0 &&
-                    Snapshot() is { Pods: { Connected: true } current, Nearby.Message.Worn: true } &&
+                    Choose(paired.Current) is { Connected: true } current &&
+                    scanner.Tracker.Best(pods.Models, DateTime.UtcNow, forPlayback: true)?.Message.Worn == true &&
                     current.Address == pods.Address && BluetoothAudioControl.IsMediaOutput(pods);
         }
         if (!Ready()) return;

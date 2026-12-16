@@ -74,6 +74,14 @@ class EarDetectionPolicy(
         }
     }
 
+    /** Датчик снова показал снятие до отправки Play. Ждём реального надевания. */
+    fun cancelPendingResume() {
+        stableWorn = false
+        candidate = null
+        candidateCount = 0
+        pausedAtMs = lastActionAtMs
+    }
+
     /** Пауза не была отправлена или её нельзя отменять. Состояние надевания сохраняем. */
     fun forgetPause() {
         pausedAtMs = null

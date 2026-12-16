@@ -191,13 +191,13 @@ fun MusicSettingsScreen(viewModel: MusicViewModel, onBack: (() -> Unit)? = null)
                     )
                 }
                 row {
-                        NavRow(
-                            stringResource(R.string.music_player_title),
-                            { if (access) pickPlayer = true else requestAccess(Pending.PLAYER) },
-                            icon = Icons.Filled.LibraryMusic,
-                            description = settings.autoLaunchPackage?.let { pkg -> players.firstOrNull { it.packageName == pkg }?.label ?: pkg }
-                                ?: stringResource(R.string.music_player_none),
-                        )
+                    NavRow(
+                        stringResource(R.string.music_player_title),
+                        { if (access) pickPlayer = true else requestAccess(Pending.PLAYER) },
+                        icon = Icons.Filled.LibraryMusic,
+                        description = settings.autoLaunchPackage?.let { pkg -> players.firstOrNull { it.packageName == pkg }?.label ?: pkg }
+                            ?: stringResource(R.string.music_player_none),
+                    )
                 }
             }
 

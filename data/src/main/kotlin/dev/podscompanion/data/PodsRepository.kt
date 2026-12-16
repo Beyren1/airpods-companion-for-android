@@ -71,6 +71,7 @@ class PodsRepository @Inject constructor(
         // находим ту, что подключена (заряд из системы приходит не всегда и с опозданием).
         var aapBatteries = emptyList<Int>()
         var connectedAddresses = emptySet<String>()
+        var connectedSince = emptyMap<String, Long>()
         // Подключённые наушники Apple: из них карточка, если рекламы не слышно (см. [ConnectedFallback]).
         var connectedApple = emptyList<ConnectedAudioDevice>()
         val startedAt = SystemClock.elapsedRealtime()
@@ -101,7 +102,9 @@ class PodsRepository @Inject constructor(
                 sideAddress = address
                 aapSide = null
             }
-            val primary = status.copy(audioAddress = address)
+            // Пакет, полученный до нового подключения, мог описывать Max ещё у ПК.
+            val since = address?.let { connectedSince[it] } ?: 0L
+            val primary = status.copy(audioAddress = address, earKnown = status.earKnown && status.lastSeenMs >= since)
             val session = aapSessions.sessions.firstOrNull { it.address == address }
             // Прямое подключение есть только к подключённым наушникам: накладываем его только на них.
             send(
@@ -132,6 +135,8 @@ class PodsRepository @Inject constructor(
                 connectedNames = devices?.map { it.name }
                 connectedBatteries = devices?.mapNotNull { it.batteryPercent }.orEmpty()
                 connectedAddresses = devices?.map { it.device.address }.orEmpty().toSet()
+                val observedAt = now()
+                connectedSince = connectedAddresses.associateWith { connectedSince[it] ?: observedAt }
                 connectedApple = devices?.filter { it.supportsAap || ConnectedNameMatcher.knownModels(listOf(it.name)).isNotEmpty() }.orEmpty()
                 namesKnown = true
                 emit()

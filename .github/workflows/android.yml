@@ -17,6 +17,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Unit tests
         run: ./gradlew --stacktrace :protocol-aap:test testDebugUnitTest
+      - name: Count JVM tests for the playback checks
+        shell: python
+        run: |
+          from pathlib import Path
+          from xml.etree import ElementTree
+          for folder in sorted(Path(".").glob("*/build/test-results/*")):
+              suites = [ElementTree.parse(f).getroot() for f in folder.glob("TEST-*.xml")]
+              if suites:
+                  print("JVM results", folder, {k: sum(int(s.get(k, 0)) for s in suites) for k in ("tests", "failures", "errors", "skipped")})
       - name: Build debug APK
         run: ./gradlew --stacktrace assembleDebug
       - uses: actions/upload-artifact@v4

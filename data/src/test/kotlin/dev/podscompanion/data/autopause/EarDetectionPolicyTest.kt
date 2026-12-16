@@ -129,6 +129,18 @@ class EarDetectionPolicyTest {
     }
 
     @Test
+    fun `короткий сигнал надевания до Play не расходует автопаузу Max`() {
+        policy.onUpdate(true, true, 0, true)
+        assertThat(policy.onUpdate(false, true, 500, true)).isEqualTo(MediaAction.PAUSE)
+        assertThat(policy.onUpdate(true, false, 1_000, true)).isEqualTo(MediaAction.RESUME)
+        policy.cancelPendingResume()
+        assertThat(policy.onUpdate(false, false, 1_200, true)).isNull()
+        policy.onGap()
+        assertThat(policy.onUpdate(true, false, 10_000, true)).isEqualTo(MediaAction.RESUME)
+        assertThat(policy.onUpdate(true, false, 11_000, true)).isNull()
+    }
+
+    @Test
     fun `повторные пакеты без автопаузы не требуют опроса Android`() {
         assertThat(policy.needsPlaybackState(true)).isFalse()
         policy.onUpdate(true, false, 0)

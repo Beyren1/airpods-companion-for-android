@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
@@ -44,7 +45,7 @@ import timber.log.Timber
  * - автозапуск плеера, когда подключились наушники Apple;
  * - режим шумоподавления под приложение, которое сейчас играет;
  * - умное продолжение: после долгого перерыва трек отматывается на несколько секунд назад.
- * Каждая включается своим переключателем в настройках.
+ * При ручной передаче плеер выбирается независимо от переключателя автозапуска.
  */
 internal class MusicAutomation(
     private val context: Context,
@@ -61,6 +62,7 @@ internal class MusicAutomation(
 ) {
     private val smartResume = SmartResume()
     private val modeSwitchers = mutableMapOf<String, AppModeSwitcher>()
+    private val audio = context.getSystemService(AudioManager::class.java)
     private val notifications = context.getSystemService(NotificationManager::class.java)
     private val launches = ConnectionLaunch()
     private var pendingScope: CoroutineScope? = null
@@ -137,6 +139,7 @@ internal class MusicAutomation(
     }
 
     private fun schedule(scope: CoroutineScope, address: String, since: Long, manual: Boolean) {
+        if (audio.isMusicActive || media.anyPlaying()) return
         val current = settings()
         if (!launches.arm(address, since, manual, current.autoLaunch, current.autoLaunchPackage)) return
         launchJob?.cancel()
@@ -148,6 +151,10 @@ internal class MusicAutomation(
     /** Ждём первое подтверждение надевания без опроса Bluetooth в фоне. */
     fun onStatus(pods: PodsStatus?) {
         val scope = pendingScope ?: return
+        if (audio.isMusicActive) {
+            onOtherPlayback()
+            return
+        }
         val request = launches.takeIfWorn(pods) ?: return
         pendingScope = null
         launchJob = scope.launch { autoLaunch(request) }
@@ -171,7 +178,7 @@ internal class MusicAutomation(
         // Дожидаемся сведений об ушах (карточка по AAP появляется через 6 с).
         val ready = withTimeoutOrNull(8_000) {
             while (!allowed()) {
-                if (media.anyPlaying()) return@withTimeoutOrNull false
+                if (audio.isMusicActive || media.anyPlaying()) return@withTimeoutOrNull false
                 delay(POLL_MS)
             }
             true

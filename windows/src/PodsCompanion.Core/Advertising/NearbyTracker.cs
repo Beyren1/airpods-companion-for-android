@@ -36,7 +36,7 @@ public sealed class NearbyTracker
     }
 
     /// <summary>Ближайшие из подходящих моделей; null — таких рядом нет.</summary>
-    public NearbyPods? Best(IReadOnlySet<PodsModel> models, DateTime now)
+    public NearbyPods? Best(IReadOnlySet<PodsModel> models, DateTime now, bool forPlayback = false)
     {
         lock (gate)
         {
@@ -45,6 +45,10 @@ public sealed class NearbyTracker
             {
                 if (p.Rssi < MinRssi || p.SeenAt > now || now - p.SeenAt > StaleAfter ||
                     p.Message.Model is not { } m || !models.Contains(m)) continue;
+                // У Max один передатчик. По уровню сигнала нельзя определить, чьи Max надели.
+                // При ротации адреса ждём, пока старый пакет исчезнет из окна наблюдения.
+                if (forPlayback && best != null &&
+                    (m.Kind == PodsKind.Single || best.Message.Model?.Kind == PodsKind.Single)) return null;
                 if (best == null || p.Rssi > best.Rssi || (p.Rssi == best.Rssi && p.SeenAt > best.SeenAt))
                     best = p;
             }
