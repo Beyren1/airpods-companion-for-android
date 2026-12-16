@@ -103,22 +103,35 @@ class AudioRoute @Inject constructor(
         }
     }
 
-    /** Проверяем маршрут музыки перед автоматическим Play. Любой второй выход небезопасен. */
-    fun isMediaOutput(address: String): Boolean = runCatching {
-        if (address == releasingAddress) return false
+    enum class Output { PODS, PHONE_OR_UNKNOWN, OTHER }
+
+    /** Play разрешён только при однозначном совпадении. Pause допустима и при переходе на динамик. */
+    fun isMediaOutput(address: String): Boolean = mediaOutput(address) == Output.PODS
+
+    fun mediaOutput(address: String): Output = runCatching {
+        if (address == releasingAddress) return Output.OTHER
         val output = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            audioManager.getAudioDevicesForAttributes(mediaAttributes).singleOrNull()
+            val devices = audioManager.getAudioDevicesForAttributes(mediaAttributes)
+            if (devices.size > 1) return Output.OTHER
+            devices.singleOrNull()
         } else {
-            // До Android 13 доступен только список выходов. Не угадываем между несколькими A2DP.
             val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
             if (outputs.any { it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
                     it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET || it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
-                    it.type == AudioDeviceInfo.TYPE_USB_DEVICE }) return false
-            outputs.singleOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
+                    it.type == AudioDeviceInfo.TYPE_USB_DEVICE }) return Output.OTHER
+            val bluetooth = outputs.filter { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
+            if (bluetooth.size > 1) return Output.OTHER
+            bluetooth.singleOrNull()
         }
-        output != null && output.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP &&
-            output.address.equals(address, ignoreCase = true)
-    }.getOrDefault(false)
+        when {
+            output == null || output.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER ||
+                output.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> Output.PHONE_OR_UNKNOWN
+            output.type != AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> Output.OTHER
+            output.address.isNullOrBlank() -> Output.PHONE_OR_UNKNOWN
+            output.address.equals(address, ignoreCase = true) -> Output.PODS
+            else -> Output.OTHER
+        }
+    }.getOrDefault(Output.PHONE_OR_UNKNOWN)
 
     private val mediaAttributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_MEDIA)

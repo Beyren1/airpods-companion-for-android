@@ -67,15 +67,16 @@ internal class OffHeadAudio(
                         old?.earKnown == new?.earKnown && old?.isOffHead == new?.isOffHead
                 },
                 connectedAudio.devices(),
-                settingsFlow.map { it.mediaToPhone }.distinctUntilChanged(),
+                settingsFlow.map { it.mediaToPhone to it.autoPause }.distinctUntilChanged(),
             ) { status, devices, on -> Triple(status, devices, on) }
-                .collectLatest { (status, devices, on) ->
-                    evaluate(status, devices.orEmpty(), on)
+                .collectLatest { (status, devices, options) ->
+                    val (on, autoPause) = options
+                    evaluate(status, devices.orEmpty(), on, autoPause)
                     // Пока наушники сняты, а звук ещё не уведён, проверяем раз в секунду:
                     // задержка снятия и только что подключённые наушники ждут без новых событий.
                     while (on && (policy.waiting(SystemClock.elapsedRealtime()))) {
                         delay(TICK_MS)
-                        evaluate(status, devices.orEmpty(), on)
+                        evaluate(status, devices.orEmpty(), on, autoPause)
                     }
                 }
         }
@@ -93,7 +94,7 @@ internal class OffHeadAudio(
         }
     }
 
-    private suspend fun evaluate(status: PodsStatus?, devices: List<ConnectedAudioDevice>, on: Boolean) =
+    private suspend fun evaluate(status: PodsStatus?, devices: List<ConnectedAudioDevice>, on: Boolean, autoPause: Boolean) =
         withContext(NonCancellable) {
             lock.withLock {
                 if (!on) {
@@ -125,7 +126,7 @@ internal class OffHeadAudio(
                 if (offHead == null) return@withLock
                 val active = offHead && !policy.movedByUs && route.isActive(pods)
                 val busy = audioManager.mode != AudioManager.MODE_NORMAL
-                when (policy.onUpdate(offHead, active, busy, now)) {
+                when (policy.onUpdate(offHead, active, busy, now, autoPause && active && audioManager.isMusicActive)) {
                     MediaRoute.PHONE -> moveToPhone(pods)
                     MediaRoute.HEADPHONES -> restore()
                     null -> Unit

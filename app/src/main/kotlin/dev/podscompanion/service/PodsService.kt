@@ -385,15 +385,19 @@ class PodsService : LifecycleService() {
         }
         if (address == null) return
         val now = SystemClock.elapsedRealtime()
-        val playing = policy.needsPlaybackState(worn) && audioManager.isMusicActive
+        val playing = policy.needsPlaybackState(worn) &&
+            (audioManager.isMusicActive || (mediaRepository.access.value && mediaRepository.anyPlaying()))
         when (policy.onUpdate(worn, playing, now)) {
             MediaAction.PAUSE -> {
                 pause = null
-                if (audioManager.mode != AudioManager.MODE_NORMAL || !audioRoute.isMediaOutput(address)) return
+                if (audioManager.mode != AudioManager.MODE_NORMAL) return
+                val output = audioRoute.mediaOutput(address)
+                if (output == AudioRoute.Output.OTHER) return
                 music.onAutoPause(now)
                 val known = mediaRepository.access.value
                 val pkg = if (known) mediaRepository.playingPackage() else null
-                pause = Pause(now, pkg, known)
+                // При неясном маршруте останавливаем звук, но не запоминаем разрешение на Play.
+                if (output == AudioRoute.Output.PODS) pause = Pause(now, pkg, known)
                 autoPauseLog.add("→ пауза" + (pkg?.let { " · ${mediaRepository.appLabel(it)}" } ?: ""))
                 sendMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE)
             }

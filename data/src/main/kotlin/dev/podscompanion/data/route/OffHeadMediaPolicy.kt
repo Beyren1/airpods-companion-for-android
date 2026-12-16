@@ -39,7 +39,9 @@ class OffHeadMediaPolicy(
      * @param busy идёт звонок.
      * @param nowMs монотонное время (elapsedRealtime).
      */
-    fun onUpdate(offHead: Boolean?, podsActive: Boolean, busy: Boolean, nowMs: Long): MediaRoute? {
+    fun onUpdate(offHead: Boolean?, podsActive: Boolean, busy: Boolean, nowMs: Long,
+        waitingForPause: Boolean = false,
+    ): MediaRoute? {
         if (offHead == null) return null
         if (!offHead) {
             offSinceMs = null
@@ -48,7 +50,7 @@ class OffHeadMediaPolicy(
             return MediaRoute.HEADPHONES
         }
         val since = offSinceMs ?: nowMs.also { offSinceMs = it }
-        if (movedByUs || busy || !podsActive) return null
+        if (movedByUs || busy || waitingForPause || !podsActive) return null
         val offFor = nowMs - since
         if (offFor < offDelayMs || offFor > offDelayMs + armWindowMs) return null
         movedByUs = true
