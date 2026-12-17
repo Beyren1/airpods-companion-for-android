@@ -34,7 +34,7 @@ rm -rf "$ICONSET"
 
 codesign --force --sign - --identifier dev.podscompanion.mac "$APP"
 codesign --verify --verbose "$APP"
-lipo -verify_arch arm64 "$APP/Contents/MacOS/PodsCompanion"
+lipo "$APP/Contents/MacOS/PodsCompanion" -verify_arch arm64
 
 # Образ диска: окно с приложением и ярлыком «Программы» — перетащить одно на другое.
 STAGE=out/dmg
